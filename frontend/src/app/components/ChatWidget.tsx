@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm';
 interface Message {
   role: 'user' | 'model';
   parts: string[];
+  timestamp?: string;
 }
 
 const THINKING_STEPS = [
@@ -54,10 +55,10 @@ export default function ChatWidget() {
   ];
 
   const WELCOME_SUGGESTIONS = [
-    "오늘 한국 증시 동향 요약해줘",
-    "VCP 패턴 형성 중인 종목 찾아줘",
-    "내 관심종목 리스크 점검해줘",
-    "변동성 돌파 매매 전략 알려줘"
+    "오늘 마켓게이트 상태 알려줘",
+    "VCP 매수 추천 종목 분석해줘",
+    "오늘의 종가베팅 추천해줘",
+    "최근 주요 뉴스 정리해줘"
   ];
 
   const toggleChat = () => setIsOpen(!isOpen);
@@ -74,16 +75,24 @@ export default function ChatWidget() {
     const messageToSend = msgOverride || input;
     if (!messageToSend.trim() || isLoading) return;
 
-    const userMsg: Message = { role: 'user', parts: [messageToSend] };
+    const userMsg: Message = {
+      role: 'user',
+      parts: [messageToSend],
+      timestamp: new Date().toISOString()
+    };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setIsLoading(true);
 
     try {
+      // Get watchlist from localStorage
+      const savedWatchlist = localStorage.getItem('watchlist');
+      const watchlist = savedWatchlist ? JSON.parse(savedWatchlist) : [];
+
       const res = await fetch('/api/kr/chatbot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: messageToSend }),
+        body: JSON.stringify({ message: messageToSend, watchlist }),
       });
       const data = await res.json();
 
@@ -179,7 +188,7 @@ export default function ChatWidget() {
                 <i className="fas fa-robot text-sm text-white"></i>
               </div>
               <div>
-                <div className="font-bold text-white text-sm">Smart Money Bot</div>
+                <div className="font-bold text-white text-sm">스마트머니봇</div>
                 <div className="flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
                   <span className="text-[10px] text-gray-400">보통 1초 내 답변</span>
@@ -205,6 +214,7 @@ export default function ChatWidget() {
             </div>
           </div>
 
+
           {/* Messages Area */}
           <div className="flex-1 overflow-y-auto bg-[#151517] relative custom-scrollbar">
             {messages.length === 0 ? (
@@ -216,7 +226,7 @@ export default function ChatWidget() {
                       안녕하세요, 투자자님! 👋
                     </h2>
                     <p className="text-gray-300 text-sm leading-relaxed">
-                      <strong className="text-white">Smart Money Bot</strong>에 오신 것을 환영합니다.<br />
+                      <strong className="text-white">스마트머니봇</strong>에 오신 것을 환영합니다.<br />
                       VCP 패턴 분석과 시장 동향 예측을 도와드리는<br />
                       AI 투자 비서입니다.
                     </p>
@@ -303,6 +313,10 @@ export default function ChatWidget() {
                         }
                       </ReactMarkdown>
                     </div>
+                    {/* Timestamp */}
+                    <div className={`text-[10px] text-gray-500 mt-1 px-1 ${msg.role === 'user' ? 'text-right' : 'text-left'}`}>
+                      {msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : ''}
+                    </div>
                   </div>
                 ))}
 
@@ -322,93 +336,95 @@ export default function ChatWidget() {
               </div>
             )}
 
-            {/* Command Suggestions Popup */}
-            {input.startsWith('/') && filteredCommands.length > 0 && (
-              <div className="absolute bottom-[60px] left-2 right-2 bg-[#1c1c1e] border border-white/10 rounded-xl shadow-2xl overflow-hidden max-h-[200px] overflow-y-auto z-[60]">
-                <div className="px-3 py-2 bg-[#2c2c2e] border-b border-white/5 text-[10px] font-bold text-gray-400">
-                  사용 가능한 명령어
-                </div>
-                {filteredCommands.map((cmd, idx) => (
+          </div>
+
+          {/* Command Suggestions Popup (Fixed Position relative to Input) */}
+          {input.startsWith('/') && filteredCommands.length > 0 && (
+            <div className="absolute bottom-[70px] left-2 right-2 bg-[#1c1c1e] border border-white/10 rounded-xl shadow-2xl overflow-hidden max-h-[200px] overflow-y-auto z-[60]">
+              <div className="px-3 py-2 bg-[#2c2c2e] border-b border-white/5 text-[10px] font-bold text-gray-400">
+                사용 가능한 명령어
+              </div>
+              {filteredCommands.map((cmd, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => handleCommandClick(cmd.cmd)}
+                  className={`w-full text-left px-4 py-2 text-xs flex justify-between items-center transition-colors group ${idx === selectedCommandIndex
+                    ? 'bg-blue-600/20 text-white'
+                    : 'text-gray-200 hover:bg-blue-600/20 hover:text-white'
+                    }`}
+                >
+                  <span className={`font-mono font-bold ${idx === selectedCommandIndex ? 'text-blue-300' : 'text-blue-400'}`}>{cmd.cmd}</span>
+                  <span className="text-gray-500 group-hover:text-gray-300">{cmd.desc}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Persistent Suggestions (When chat is active) - Moved to Bottom */}
+          {messages.length > 0 && (
+            <div className="bg-[#1c1c1e] border-t border-white/5 py-3 px-4 flex-shrink-0">
+              <div className="flex gap-2 overflow-x-auto custom-scrollbar-hide">
+                {WELCOME_SUGGESTIONS.map((suggestion, idx) => (
                   <button
                     key={idx}
-                    onClick={() => handleCommandClick(cmd.cmd)}
-                    className={`w-full text-left px-4 py-2 text-xs flex justify-between items-center transition-colors group ${idx === selectedCommandIndex
-                      ? 'bg-blue-600/20 text-white'
-                      : 'text-gray-200 hover:bg-blue-600/20 hover:text-white'
-                      }`}
+                    onClick={() => handleSuggestionClick(suggestion)}
+                    className="flex-shrink-0 px-3 py-1.5 bg-[#2c2c2e] hover:bg-blue-600 hover:text-white border border-white/5 rounded-full text-[11px] text-gray-400 hover:text-white transition-all whitespace-nowrap"
                   >
-                    <span className={`font-mono font-bold ${idx === selectedCommandIndex ? 'text-blue-300' : 'text-blue-400'}`}>{cmd.cmd}</span>
-                    <span className="text-gray-500 group-hover:text-gray-300">{cmd.desc}</span>
+                    {suggestion}
                   </button>
                 ))}
               </div>
-            )}
+            </div>
+          )}
 
-            {/* Input Area (Refactored with Flexbox) */}
-            <div className="p-3 bg-[#1c1c1e] border-t border-white/5 relative z-20">
-              <div className="flex items-end gap-2 bg-[#2c2c2e] rounded-xl p-2 relative transition-all ring-1 ring-white/5 focus-within:ring-blue-500/50">
+          {/* Input Area (Fixed at Bottom) */}
+          <div className="p-3 bg-[#1c1c1e] border-t border-white/5 relative z-20 flex-shrink-0">
+            <div className="flex items-end gap-2 bg-[#2c2c2e] rounded-xl p-2 relative transition-all ring-1 ring-white/5 focus-within:ring-blue-500/50">
 
-                {/* Command Button */}
-                <div className="relative flex-shrink-0 pb-[1px]">
-                  <button
-                    onClick={() => setInput('/ ')}
-                    className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-gray-400 hover:text-blue-400 transition-colors"
-                    title="명령어"
-                  >
-                    <i className="fas fa-terminal text-xs"></i>
-                  </button>
-                </div>
+              {/* Command Button */}
+              <div className="relative flex-shrink-0 pb-[1px]">
+                <button
+                  onClick={() => setInput('/ ')}
+                  className="w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-gray-400 hover:text-blue-400 transition-colors"
+                  title="명령어"
+                >
+                  <i className="fas fa-terminal text-xs"></i>
+                </button>
+              </div>
 
-                {/* Textarea */}
-                <textarea
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="메시지를 입력하세요..."
-                  className="flex-1 bg-transparent text-white text-sm placeholder-gray-500 resize-none focus:outline-none custom-scrollbar py-1.5 leading-relaxed max-h-[100px] min-h-[36px]"
-                  rows={1}
-                  onInput={(e) => {
-                    const target = e.target as HTMLTextAreaElement;
-                    target.style.height = 'auto';
-                    target.style.height = `${Math.min(target.scrollHeight, 100)}px`;
-                  }}
-                />
+              {/* Textarea */}
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="메시지를 입력하세요..."
+                className="flex-1 bg-transparent text-white text-sm placeholder-gray-500 resize-none focus:outline-none custom-scrollbar py-1.5 leading-relaxed max-h-[100px] min-h-[36px]"
+                rows={1}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  target.style.height = 'auto';
+                  target.style.height = `${Math.min(target.scrollHeight, 100)}px`;
+                }}
+              />
 
-                {/* Send Button */}
-                <div className="flex-shrink-0 pb-[1px]">
-                  <button
-                    onClick={() => handleSend()}
-                    disabled={!input.trim() || isLoading}
-                    className="w-8 h-8 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:hover:bg-blue-600 rounded-lg flex items-center justify-center text-white transition-all shadow-lg active:scale-95"
-                  >
-                    {isLoading ? (
-                      <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                    ) : (
-                      <i className="fas fa-paper-plane text-xs"></i>
-                    )}
-                  </button>
-                </div>
+              {/* Send Button */}
+              <div className="flex-shrink-0 pb-[1px]">
+                <button
+                  onClick={() => handleSend()}
+                  disabled={!input.trim() || isLoading}
+                  className="w-8 h-8 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:hover:bg-blue-600 rounded-lg flex items-center justify-center text-white transition-all shadow-lg active:scale-95"
+                >
+                  {isLoading ? (
+                    <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                  ) : (
+                    <i className="fas fa-paper-plane text-xs"></i>
+                  )}
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Floating Toggle Button */}
-          <button
-            onClick={toggleChat}
-            className="fixed bottom-6 right-6 w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-lg flex items-center justify-center transition-all hover:scale-105 active:scale-95 group z-50"
-          >
-            <i className={`fas fa-comment-dots text-2xl transition-transform ${isOpen ? 'rotate-90 opacity-0 absolute' : 'opacity-100'}`}></i>
-            <i className={`fas fa-times text-2xl transition-transform ${!isOpen ? '-rotate-90 opacity-0 absolute' : 'opacity-100'}`}></i>
-
-            {/* Tooltip-like popup when closed */}
-            {!isOpen && messages.length === 0 && (
-              <div className="absolute right-16 bg-white text-black px-4 py-2 rounded-xl shadow-lg whitespace-nowrap animate-fade-in origin-right">
-                <div className="text-sm font-bold">궁금한 건 채팅으로 문의하세요</div>
-                <div className="text-xs text-gray-500">대화 시작하기</div>
-                <div className="absolute top-1/2 -right-1.5 w-3 h-3 bg-white transform -translate-y-1/2 rotate-45"></div>
-              </div>
-            )}
-          </button>
+          {/* Floating Toggle Button Removed when Open to prevent overlap */}
         </div>
       )}
 
@@ -425,21 +441,24 @@ export default function ChatWidget() {
           
           I should restore THAT structure to ensure the button is always visible.
       */}
-      {!isOpen && (
-        <button
-          onClick={toggleChat}
-          className="w-14 h-14 rounded-full bg-blue-600 hover:bg-blue-500 text-white shadow-lg flex items-center justify-center transition-all hover:scale-105 active:scale-95 group"
-        >
-          <i className="fas fa-comment-dots text-2xl"></i>
-          {!isOpen && messages.length === 0 && (
-            <div className="absolute right-16 bg-white text-black px-4 py-2 rounded-xl shadow-lg whitespace-nowrap animate-fade-in origin-right">
-              <div className="text-sm font-bold">궁금한 건 채팅으로 문의하세요</div>
-              <div className="text-xs text-gray-500">대화 시작하기</div>
-              <div className="absolute top-1/2 -right-1.5 w-3 h-3 bg-white transform -translate-y-1/2 rotate-45"></div>
-            </div>
-          )}
-        </button>
-      )}
+      {/* Toggle Button (Always Visible) */}
+      <button
+        onClick={toggleChat}
+        className={`w-14 h-14 rounded-full shadow-lg flex items-center justify-center transition-all hover:scale-105 active:scale-95 group z-50 ${isOpen ? 'bg-[#2c2c2e] hover:bg-[#3a3a3c] text-white' : 'bg-blue-600 hover:bg-blue-500 text-white'}`}
+      >
+        <div className="relative w-full h-full flex items-center justify-center">
+          <i className={`fas fa-comment-dots text-2xl transition-all duration-300 absolute ${isOpen ? 'opacity-0 rotate-90 scale-50' : 'opacity-100 rotate-0 scale-100'}`}></i>
+          <i className={`fas fa-times text-2xl transition-all duration-300 absolute ${isOpen ? 'opacity-100 rotate-0 scale-100' : 'opacity-0 -rotate-90 scale-50'}`}></i>
+        </div>
+
+        {!isOpen && messages.length === 0 && (
+          <div className="absolute right-16 bg-white text-black px-4 py-2 rounded-xl shadow-lg whitespace-nowrap animate-fade-in origin-right">
+            <div className="text-sm font-bold">궁금한 건 채팅으로 문의하세요</div>
+            <div className="text-xs text-gray-500">대화 시작하기</div>
+            <div className="absolute top-1/2 -right-1.5 w-3 h-3 bg-white transform -translate-y-1/2 rotate-45"></div>
+          </div>
+        )}
+      </button>
     </div>
   );
 }

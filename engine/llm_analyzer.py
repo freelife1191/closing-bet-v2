@@ -8,7 +8,11 @@ import logging
 import time
 from typing import List, Dict, Optional
 import asyncio
-from google import genai
+try:
+    from google import genai
+except ImportError:
+    genai = None
+
 from engine.config import app_config
 
 logger = logging.getLogger(__name__)
@@ -42,6 +46,10 @@ class LLMAnalyzer:
         
         else:
             # Gemini (Default) 초기화
+            if genai is None:
+                logger.error("google-genai 패키지가 설치되지 않았거나 로드할 수 없습니다.")
+                return
+
             api_key = app_config.GOOGLE_API_KEY
             if api_key:
                 try:

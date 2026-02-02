@@ -9,6 +9,15 @@ export default function Header() {
   // Breadcrumb generator
   const getBreadcrumbs = () => {
     const paths = pathname.split('/').filter(Boolean);
+    const labelMap: Record<string, string> = {
+      'Dashboard': '대시보드',
+      'Kr': '국내 시장',
+      'Data status': '데이터 상태',
+      'Vcp': 'VCP 시그널',
+      'Closing bet': '종가베팅',
+      'Chatbot': 'AI 상담'
+    };
+
     return (
       <div className="flex items-center gap-2 text-sm text-gray-400">
         <Link href="/" className="hover:text-white transition-colors">
@@ -17,7 +26,9 @@ export default function Header() {
         <span>/</span>
         {paths.map((path, index) => {
           const isLast = index === paths.length - 1;
-          const label = path.charAt(0).toUpperCase() + path.slice(1).replace(/-/g, ' ');
+          const rawLabel = path.charAt(0).toUpperCase() + path.slice(1).replace(/-/g, ' ');
+          const label = labelMap[rawLabel] || rawLabel;
+
           return (
             <div key={path} className="flex items-center gap-2">
               <span className={isLast ? 'text-white font-medium' : ''}>{label}</span>

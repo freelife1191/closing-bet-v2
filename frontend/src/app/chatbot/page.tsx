@@ -11,6 +11,7 @@ import ConfirmationModal from '../components/ConfirmationModal';
 interface Message {
   role: 'user' | 'model';
   parts: (string | { text: string })[];
+  timestamp?: string;
 }
 
 interface Session {
@@ -28,10 +29,11 @@ interface SuggestionCard {
 }
 
 const SUGGESTIONS: SuggestionCard[] = [
-  { title: '시장 분석', desc: '오늘 한국 증시 동향 요약해줘', icon: 'fas fa-chart-line', prompt: '오늘 한국 증시 동향 요약해줘' },
-  { title: '종목 추천', desc: 'VCP 패턴 형성 중인 종목 찾아줘', icon: 'fas fa-search-dollar', prompt: 'VCP 패턴 형성 중인 종목 찾아줘' },
-  { title: '투자 전략', desc: '변동성 돌파 매매 전략 알려줘', icon: 'fas fa-chess-knight', prompt: '변동성 돌파 매매 전략 알려줘' },
-  { title: '포트폴리오', desc: '내 관심종목 리스크 점검해줘', icon: 'fas fa-clipboard-check', prompt: '내 관심종목 리스크 점검해줘' },
+  { title: '시장 현황', desc: '마켓게이트 상태와 투자 전략', icon: 'fas fa-chart-pie', prompt: '오늘 마켓게이트 상태와 투자 전략 알려줘' },
+  { title: 'VCP 추천', desc: 'AI 분석 기반 매수 추천 종목', icon: 'fas fa-search-dollar', prompt: 'VCP AI 분석 결과 매수 추천 종목 알려줘' },
+  { title: '종가 베팅', desc: '오늘의 S/A급 종가베팅 추천', icon: 'fas fa-chess-knight', prompt: '오늘의 종가베팅 S급, A급 추천해줘' },
+  { title: '뉴스 분석', desc: '최근 주요 뉴스와 시장 영향', icon: 'fas fa-newspaper', prompt: '최근 주요 뉴스와 시장 영향 분석해줘' },
+  { title: '내 관심종목', desc: '관심종목 진단 및 리스크 점검', icon: 'fas fa-heart', prompt: '내 관심종목 리스트 기반으로 현재 상태 진단해줘' },
 ];
 
 // Helper to fix CJK markdown issues and malformed AI output
@@ -47,6 +49,31 @@ const preprocessMarkdown = (text: string) => {
   processed = processed.replace(/(\*\*|__)(.*?)\1([가-힣])/g, '$1$2$1 $3');
 
   return processed;
+};
+
+// Helper: Extract suggestions from AI response
+// Format expected: "[추천 질문]\n1. Question...\n2. Question..."
+const extractSuggestions = (text: string) => {
+  const marker = '[추천 질문]';
+  const markerIndex = text.indexOf(marker);
+
+  if (markerIndex === -1) {
+    return { content: text, suggestions: [] };
+  }
+
+  // Split content and suggestions section
+  const content = text.substring(0, markerIndex).trim();
+  const suggestionSection = text.substring(markerIndex + marker.length).trim();
+
+  // Parse questions (lines starting with number or bullet)
+  const suggestions = suggestionSection
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => /^\d+\.|^-/.test(line)) // Matches "1. " or "- "
+    .map(line => line.replace(/^\d+\.|^-\s*/, '').trim()) // Remove marker
+    .slice(0, 3); // Limit to 3
+
+  return { content, suggestions };
 };
 
 export default function ChatbotPage() {
@@ -70,7 +97,7 @@ export default function ChatbotPage() {
   const recognitionRef = useRef<any>(null); // To control recognition instance
 
   // User Profile State
-  const [userProfile, setUserProfile] = useState<{ name: string, persona: string } | null>(null);
+  const [userProfile, setUserProfile] = useState<{ name: string; email: string; persona: string } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   // Delete Modal State
@@ -80,6 +107,8 @@ export default function ChatbotPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isComposing = useRef(false); // Track IME composition state
+  const isCreatingSessionRef = useRef(false); // To prevent history fetch on new session creation
 
   // Loading Steps
   const [loadingStep, setLoadingStep] = useState(0);
@@ -90,6 +119,46 @@ export default function ChatbotPage() {
     "답변을 생성하고 있습니다...",
     "내용을 정리하는 중입니다..."
   ];
+
+  // Suggestions State
+  const [suggestions, setSuggestions] = useState<SuggestionCard[]>(SUGGESTIONS);
+
+  useEffect(() => {
+    // Initial fetch of dynamic suggestions
+    const fetchSuggestions = async () => {
+      try {
+        const savedWatchlist = localStorage.getItem('watchlist');
+        const watchlist = savedWatchlist ? JSON.parse(savedWatchlist) : [];
+
+        let url = '/api/kr/chatbot/suggestions';
+        const params = new URLSearchParams();
+
+        if (watchlist.length > 0) {
+          params.append('watchlist', watchlist.join(','));
+        }
+
+        if (userProfile?.persona) {
+          params.append('persona', userProfile.persona);
+        }
+
+        if (Array.from(params).length > 0) {
+          url += `?${params.toString()}`;
+        }
+
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.suggestions && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+            setSuggestions(data.suggestions);
+          }
+        }
+      } catch (e) {
+        console.error("Failed to load dynamic suggestions", e);
+      }
+    };
+
+    fetchSuggestions();
+  }, [userProfile?.persona]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -117,16 +186,22 @@ export default function ChatbotPage() {
 
   // Initialize
   useEffect(() => {
-    // 1. Load Local Cache for Profile (Anti-Flash)
-    const cachedProfile = localStorage.getItem('chatbot_user_profile');
-    if (cachedProfile) {
-      try {
-        setUserProfile(JSON.parse(cachedProfile));
-      } catch (e) { console.error("Cache clean needed"); }
-    } else {
-      // Default fallback if no cache
-      setUserProfile({ name: '흑기사', persona: '' });
-    }
+    // 1. Load Local Cache for Profile (Global Key)
+    const loadProfile = () => {
+      const cachedProfile = localStorage.getItem('user_profile');
+      if (cachedProfile) {
+        try {
+          setUserProfile(JSON.parse(cachedProfile));
+        } catch (e) { console.error("Cache clean needed"); }
+      } else {
+        // Default fallback if no cache
+        setUserProfile({ name: '흑기사', email: 'user@example.com', persona: '' });
+      }
+    };
+    loadProfile();
+
+    // Listen for profile updates from Sidebar
+    window.addEventListener('user-profile-updated', loadProfile);
 
     // 2. Load Local Cache for Session ID
     const cachedSessionId = localStorage.getItem('chatbot_last_session_id');
@@ -146,7 +221,12 @@ export default function ChatbotPage() {
       }
     });
 
-    fetchUserProfile(); // Background refresh
+    // We don't fetch user profile from backend here anymore to avoid overwriting sidebar settings
+    // or we fetch it but save it to the global key? Better to rely on sidebar state as source of truth for now.
+
+    return () => {
+      window.removeEventListener('user-profile-updated', loadProfile);
+    };
   }, []);
 
   // UseEffect for cleanup voice
@@ -171,14 +251,15 @@ export default function ChatbotPage() {
   // Load History when Session Changes
   useEffect(() => {
     if (currentSessionId) {
-      fetchHistory(currentSessionId);
+      if (isCreatingSessionRef.current) {
+        // Skip fetching history if we just created this session (optimistic UI is up to date)
+        isCreatingSessionRef.current = false;
+      } else {
+        fetchHistory(currentSessionId);
+      }
       localStorage.setItem('chatbot_last_session_id', currentSessionId);
     } else {
       setMessages([]); // New Chat
-      // If explicitly set to null (New Chat), we usually keep it nulled in storage or just let it exist until next load?
-      // Let's clear it from storage if user explicitly wants new chat OR keep last active?
-      // User asked: "New Chat button not previous chat". 
-      // Logic: specific action clears it.
     }
   }, [currentSessionId]);
 
@@ -246,12 +327,13 @@ export default function ChatbotPage() {
     }
   };
 
-  const updateUserProfile = async (name: string, persona: string) => {
+  const updateUserProfile = async (name: string, email: string, persona: string) => {
     try {
       // Optimistic UI
-      const newProfile = { name, persona };
+      const newProfile = { name, email, persona };
       setUserProfile(newProfile);
-      localStorage.setItem('chatbot_user_profile', JSON.stringify(newProfile));
+      localStorage.setItem('user_profile', JSON.stringify(newProfile));
+      window.dispatchEvent(new Event('user-profile-updated'));
 
       const res = await fetch('/api/kr/chatbot/profile', {
         method: 'POST',
@@ -266,8 +348,9 @@ export default function ChatbotPage() {
 
   // Interaction Handlers
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // IME Composition Check for Korean input
-    if (e.nativeEvent.isComposing) return;
+    // IME Composition Check
+    // We don't return early here anymore, but handle it specifically for Enter
+    // to avoid losing the key event completely.
 
     if (showCommands && filteredCommands.length > 0) {
       if (e.key === 'ArrowUp') {
@@ -290,6 +373,7 @@ export default function ChatbotPage() {
     }
 
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.nativeEvent.isComposing || isComposing.current) return;
       e.preventDefault();
       handleSend();
     }
@@ -300,23 +384,42 @@ export default function ChatbotPage() {
 
     // Display User Message locally first
     const displayMsg = text + (attachedFiles.length > 0 ? `\n[파일 ${attachedFiles.length}개 첨부]` : '');
-    const userMsg: Message = { role: 'user', parts: [displayMsg] };
+    const userMsg: Message = {
+      role: 'user',
+      parts: [displayMsg],
+      timestamp: new Date().toISOString()
+    };
 
     // Optimistic update
     setMessages(prev => [...prev, userMsg]);
+
+    // Korean IME fix: Clear with a safe delay (50ms) to catch trailing browser input events
+    // that typically fire after the 'Enter' keydown event.
     setInput('');
+    setTimeout(() => {
+      setInput('');
+      if (inputRef.current) {
+        inputRef.current.value = '';
+      }
+      isComposing.current = false; // Reset composition state safety
+    }, 50);
+
     setAttachedFiles([]);
     setShowCommands(false);
     setIsLoading(true);
 
     try {
       let res;
+      const savedWatchlist = localStorage.getItem('watchlist');
+      const watchlist = savedWatchlist ? JSON.parse(savedWatchlist) : [];
+
       // Prepare Request
       if (attachedFiles.length > 0) {
         const formData = new FormData();
         formData.append('message', text);
         if (currentModel) formData.append('model', currentModel);
         if (currentSessionId) formData.append('session_id', currentSessionId);
+        if (watchlist.length > 0) formData.append('watchlist', JSON.stringify(watchlist));
 
         attachedFiles.forEach(file => {
           formData.append('file', file);
@@ -333,7 +436,8 @@ export default function ChatbotPage() {
           body: JSON.stringify({
             message: text,
             model: currentModel,
-            session_id: currentSessionId
+            session_id: currentSessionId,
+            watchlist: watchlist
           }),
         });
       }
@@ -343,6 +447,7 @@ export default function ChatbotPage() {
       if (data.response) {
         // If it's a new session, update state
         if (data.session_id && data.session_id !== currentSessionId) {
+          isCreatingSessionRef.current = true; // Prevent history fetch overwriting optimistic state
           setCurrentSessionId(data.session_id);
           fetchSessions();
         } else {
@@ -522,17 +627,7 @@ export default function ChatbotPage() {
             )}
           </div>
 
-          {/* Bottom Menu - Settings */}
-          <div className="p-2 mt-auto border-t border-white/5">
-            <button
-              onClick={() => setIsSettingsOpen(true)}
-              className="w-full flex items-center gap-3 px-4 py-2 text-sm text-gray-400 hover:text-white hover:bg-white/5 rounded-lg transition-colors"
-              title="사용자 설정"
-            >
-              <i className="fas fa-cog text-xs"></i>
-              <span>설정</span>
-            </button>
-          </div>
+          {/* Bottom Menu - Settings (Removed as requested) */}
         </div>
 
         {/* Main Chat Area */}
@@ -541,7 +636,7 @@ export default function ChatbotPage() {
           {/* Top Bar */}
           <div className="h-14 flex items-center justify-between px-6 sticky top-0 z-10 bg-[#000000]/80 backdrop-blur-sm">
             <div className="flex items-center gap-2 text-gray-200 cursor-pointer" onClick={() => setShowCommands(!showCommands)}>
-              <span className="text-lg opacity-80 hover:opacity-100">Smart Money Bot</span>
+              <span className="text-lg opacity-80 hover:opacity-100">스마트머니봇</span>
               {currentModel.includes("pro") && <span className="text-[10px] bg-purple-500/20 text-purple-400 px-1.5 py-0.5 rounded font-bold">PRO</span>}
             </div>
             <div className="flex items-center gap-3">
@@ -575,8 +670,8 @@ export default function ChatbotPage() {
                   </div>
 
                   {/* Suggestions */}
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-4 w-full animate-fade-in-up delay-200">
-                    {SUGGESTIONS.map((card, idx) => (
+                  <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4 w-full animate-fade-in-up delay-200">
+                    {suggestions.map((card, idx) => (
                       <button
                         key={idx}
                         onClick={() => handleSend(card.prompt)}
@@ -596,71 +691,104 @@ export default function ChatbotPage() {
               ) : (
                 /* Messages List */
                 <div className="space-y-10">
-                  {messages.map((msg, idx) => (
-                    <div key={idx} className="flex gap-4 group">
-                      <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center mt-1 ${msg.role === 'user'
-                        ? 'bg-gray-700 hidden'
-                        : 'bg-gradient-to-tr from-blue-500 to-purple-500 shadow-lg shadow-purple-500/20'
-                        }`}>
-                        {msg.role === 'model' && <i className="fas fa-sparkles text-xs text-white"></i>}
-                      </div>
+                  {messages.map((msg, idx) => {
+                    const rawText = typeof msg.parts[0] === 'string'
+                      ? msg.parts[0]
+                      : (msg.parts[0] as any).text;
 
-                      <div className="flex-1 space-y-1 overflow-hidden">
-                        <div className="text-sm font-bold text-gray-400 mb-1 flex items-center gap-2">
-                          {msg.role === 'model' && 'Smart Money Bot'}
-                        </div>
-                        <div className={`prose prose-sm prose-invert max-w-none leading-relaxed space-y-4 ${msg.role === 'user' ? 'text-lg text-gray-100 font-medium' : 'text-gray-300'
+                    const { content, suggestions } = msg.role === 'model'
+                      ? extractSuggestions(rawText)
+                      : { content: rawText, suggestions: [] };
+
+                    return (
+                      <div key={idx} className="flex gap-4 group">
+                        <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center mt-1 ${msg.role === 'user'
+                          ? 'bg-gray-700 hidden'
+                          : 'bg-gradient-to-tr from-blue-500 to-purple-500 shadow-lg shadow-purple-500/20'
                           }`}>
-                          <ReactMarkdown
-                            remarkPlugins={[remarkGfm]}
-                            components={{
-                              code({ node, className, children, ...props }) {
-                                const match = /language-(\w+)/.exec(className || '')
-                                return match ? (
-                                  <div className="relative bg-[#1e1f20] rounded-lg overflow-hidden border border-white/5 my-2 shadow-inner">
-                                    <div className="px-4 py-1.5 bg-black/20 text-[10px] text-gray-500 font-mono border-b border-white/5 flex justify-between">
-                                      <span>{match[1]}</span>
-                                      <span className="cursor-pointer hover:text-white"><i className="far fa-copy"></i></span>
+                          {msg.role === 'model' && <i className="fas fa-sparkles text-xs text-white"></i>}
+                        </div>
+
+                        <div className="flex-1 space-y-1 overflow-hidden">
+                          <div className="text-sm font-bold text-gray-400 mb-1 flex items-center gap-2">
+                            {msg.role === 'model' && '스마트머니봇'}
+                            <span className="text-[10px] text-gray-500 font-normal ml-2">
+                              {msg.timestamp ? new Date(msg.timestamp).toLocaleString('ko-KR', {
+                                year: 'numeric',
+                                month: '2-digit',
+                                day: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                                hour12: true
+                              }) : ''}
+                            </span>
+                          </div>
+                          <div className={`prose prose-sm prose-invert max-w-none leading-relaxed space-y-4 ${msg.role === 'user' ? 'text-lg text-gray-100 font-medium' : 'text-gray-300'
+                            }`}>
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              components={{
+                                code({ node, className, children, ...props }) {
+                                  const match = /language-(\w+)/.exec(className || '')
+                                  return match ? (
+                                    <div className="relative bg-[#1e1f20] rounded-lg overflow-hidden border border-white/5 my-2 shadow-inner">
+                                      <div className="px-4 py-1.5 bg-black/20 text-[10px] text-gray-500 font-mono border-b border-white/5 flex justify-between">
+                                        <span>{match[1]}</span>
+                                        <span className="cursor-pointer hover:text-white"><i className="far fa-copy"></i></span>
+                                      </div>
+                                      <pre className="p-4 overflow-x-auto m-0 !bg-transparent">
+                                        <code className={className} {...props}>{children}</code>
+                                      </pre>
                                     </div>
-                                    <pre className="p-4 overflow-x-auto m-0 !bg-transparent">
-                                      <code className={className} {...props}>{children}</code>
-                                    </pre>
-                                  </div>
-                                ) : (
-                                  <code className="bg-white/10 px-1.5 py-0.5 rounded text-blue-300 font-mono text-sm" {...props}>
-                                    {children}
-                                  </code>
-                                )
-                              },
-                              table({ children }) {
-                                return <div className="overflow-x-auto my-4 border border-white/10 rounded-lg"><table className="min-w-full divide-y divide-white/10">{children}</table></div>
-                              },
-                              thead({ children }) {
-                                return <thead className="bg-white/5">{children}</thead>
-                              },
-                              th({ children }) {
-                                return <th className="px-4 py-2 text-left text-xs font-semibold text-gray-300 uppercase tracking-wider">{children}</th>
-                              },
-                              td({ children }) {
-                                return <td className="px-4 py-2 text-sm text-gray-400 whitespace-nowrap border-t border-white/5">{children}</td>
-                              },
-                              a({ children, href }) {
-                                return <a href={href} className="text-blue-400 hover:underline" target="_blank" rel="noreferrer">{children}</a>
-                              },
-                              strong({ children }) {
-                                return <strong className="text-white font-bold">{children}</strong>
-                              }
-                            }}
-                          >
-                            {typeof msg.parts[0] === 'string'
-                              ? preprocessMarkdown(msg.parts[0])
-                              : preprocessMarkdown((msg.parts[0] as any).text)
-                            }
-                          </ReactMarkdown>
+                                  ) : (
+                                    <code className="bg-white/10 px-1.5 py-0.5 rounded text-blue-300 font-mono text-sm" {...props}>
+                                      {children}
+                                    </code>
+                                  )
+                                },
+                                table({ children }) {
+                                  return <div className="overflow-x-auto my-4 border border-white/10 rounded-lg"><table className="min-w-full divide-y divide-white/10">{children}</table></div>
+                                },
+                                thead({ children }) {
+                                  return <thead className="bg-white/5">{children}</thead>
+                                },
+                                th({ children }) {
+                                  return <th className="px-4 py-2 text-left text-xs font-semibold text-gray-300 uppercase tracking-wider">{children}</th>
+                                },
+                                td({ children }) {
+                                  return <td className="px-4 py-2 text-sm text-gray-400 whitespace-nowrap border-t border-white/5">{children}</td>
+                                },
+                                a({ children, href }) {
+                                  return <a href={href} className="text-blue-400 hover:underline" target="_blank" rel="noreferrer">{children}</a>
+                                },
+                                strong({ children }) {
+                                  return <strong className="text-white font-bold">{children}</strong>
+                                }
+                              }}
+                            >
+                              {preprocessMarkdown(content)}
+                            </ReactMarkdown>
+
+                            {/* Render Extracted Suggestions */}
+                            {suggestions.length > 0 && (
+                              <div className="flex flex-wrap gap-2 mt-4 pt-2 border-t border-white/5">
+                                {suggestions.map((s, i) => (
+                                  <button
+                                    key={i}
+                                    onClick={() => handleSend(s)}
+                                    className="px-3 py-1.5 bg-[#1e1f20] hover:bg-blue-600/20 hover:text-blue-300 hover:border-blue-500/30 border border-white/10 rounded-full text-xs text-gray-300 transition-all text-left shadow-sm"
+                                  >
+                                    {s}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
 
 
@@ -688,7 +816,6 @@ export default function ChatbotPage() {
           {/* Footer (Input Area) */}
           <footer className="absolute bottom-0 left-0 right-0 p-4 bg-[#131314]">
             <div className="max-w-3xl mx-auto relative">
-              {/* ... (Commands and Input) same as before ... */}
               {showCommands && filteredCommands.length > 0 && (
                 <div className="absolute bottom-full left-0 mb-4 w-[300px] bg-[#1e1f20] border border-white/10 rounded-xl shadow-2xl overflow-hidden z-20 animate-fade-in-up">
                   <div className="text-xs font-bold text-gray-400 px-4 py-2 border-b border-white/5 bg-black/20">사용 가능한 명령어</div>
@@ -713,6 +840,21 @@ export default function ChatbotPage() {
                   ))}
                 </div>
               )}
+
+              {/* Floating Suggestions (Floating Action Chips) */}
+              <div className="absolute bottom-full left-0 right-0 mb-4 px-4 pointer-events-none z-30">
+                <div className="flex gap-2 overflow-x-auto custom-scrollbar-hide pb-2 pointer-events-auto">
+                  {suggestions.map((card, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => handleSend(card.prompt)}
+                      className="flex-shrink-0 px-3 py-1.5 bg-[#1e1f20]/90 backdrop-blur-md hover:bg-blue-600 hover:text-white border border-white/10 rounded-full text-[11px] text-gray-300 transition-all whitespace-nowrap shadow-lg"
+                    >
+                      {card.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="relative bg-[#1e1f20] rounded-[28px] focus-within:bg-[#2a2b2d] focus-within:ring-1 focus-within:ring-white/20 transition-all shadow-lg">
 
@@ -787,6 +929,8 @@ export default function ChatbotPage() {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={handleKeyDown}
+                    onCompositionStart={() => { isComposing.current = true; }}
+                    onCompositionEnd={() => { isComposing.current = false; }}
                     placeholder="메시지 입력..."
                     className="flex-1 bg-transparent text-white px-2 resize-none max-h-[200px] focus:outline-none custom-scrollbar leading-relaxed py-2"
                     style={{ minHeight: '40px', height: 'auto' }}

@@ -67,7 +67,6 @@ class KRXCollector:
                 # 마지막 거래일을 가져옴
                 last_trading_date = kospi_data.index[-1]
                 last_trading_date_str = last_trading_date.strftime('%Y%m%d')
-                logger.info(f"마지막 개장일 확인: {last_trading_date_str}")
                 return last_trading_date_str
             
         except ImportError:
@@ -399,10 +398,13 @@ class EnhancedNewsCollector:
     def __init__(self, config):
         self.config = config
         self.headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
             'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
-            'Referer': 'https://finance.naver.com/',  # Referer 추가
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+            'Referer': 'https://finance.naver.com/',
         }
 
     async def __aenter__(self):
@@ -565,6 +567,7 @@ class EnhancedNewsCollector:
             
             final_news = sorted_news[:limit]
             
+                
             # 로그 출력 (디버깅용)
             sources_summary = [f"{n.source}({n.weight})" for n in final_news]
             logger.info(f"뉴스 수집 완료: {stock_name} -> {len(final_news)}개 [{', '.join(sources_summary[:3])}...]")

@@ -58,6 +58,50 @@ export default function KRMarketOverview() {
   const [useTodayMode, setUseTodayMode] = useState(true);
   const [targetDate, setTargetDate] = useState('');
   const [mgLoading, setMgLoading] = useState(false);
+  const [updateInterval, setUpdateInterval] = useState(30); // Default 30min
+
+  // 설정값 로드
+  useEffect(() => {
+    fetch('/api/kr/config/interval')
+      .then(res => res.json())
+      .then(data => {
+        if (data.interval) setUpdateInterval(data.interval);
+      })
+      .catch(err => console.error('Failed to load interval config:', err));
+  }, []);
+
+  const handleIntervalChange = async (minutes: number) => {
+    try {
+      setUpdateInterval(minutes); // UI 즉시 반영 (낙관적 업데이트)
+      const res = await fetch('/api/kr/config/interval', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ interval: minutes })
+      });
+      if (!res.ok) throw new Error('Failed to update interval');
+      console.log(`Update interval changed to ${minutes} min`);
+    } catch (error) {
+      console.error('Error changing interval:', error);
+      // 실패 시 롤백 로직이 필요할 수 있음
+    }
+  };
+
+
+  useEffect(() => {
+    // 0 or custom interval handling
+    const intervalMs = (updateInterval > 0 ? updateInterval : 30) * 60 * 1000;
+
+    // Initial load happens in the other useEffect(loadData), here we just set the interval
+    const intervalId = setInterval(() => {
+      // Only refresh if looking at today's data ("Realtime" mode)
+      if (useTodayMode) {
+        console.log(`[Auto-Refresh] Fetching data... (Interval: ${updateInterval}m)`);
+        loadData();
+      }
+    }, intervalMs);
+
+    return () => clearInterval(intervalId);
+  }, [updateInterval, useTodayMode]); // Re-run when interval or mode changes
 
   // 최근 영업일 계산
   const getLastBusinessDay = () => {
@@ -207,10 +251,10 @@ export default function KRMarketOverview() {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-rose-500/20 bg-rose-500/5 text-xs text-rose-400 font-medium mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping"></span>
-            KR Market Alpha
+            KR 마켓 알파
           </div>
           <h2 className="text-4xl md:text-5xl font-bold tracking-tighter text-white leading-tight mb-2">
-            Smart Money <span className="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 to-amber-400">Footprints</span>
+            스마트머니 <span className="text-transparent bg-clip-text bg-gradient-to-r from-rose-400 to-amber-400">추적</span>
           </h2>
           <p className="text-gray-400 text-lg">VCP 패턴 & 기관/외국인 수급 추적</p>
         </div>
@@ -239,8 +283,63 @@ export default function KRMarketOverview() {
             </button>
           </div>
 
+          <div className="flex flex-col items-end gap-1 px-1">
+            <div className="text-[10px] text-gray-500 font-medium flex items-center gap-1.5 relative group">
+              <span className="w-1 h-1 rounded-full bg-blue-500/50"></span>
+              매크로 지표:
+              <select
+                value={[5, 10, 15, 30, 60].includes(updateInterval) ? updateInterval : 'custom'}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== 'custom') handleIntervalChange(Number(val));
+                  else setUpdateInterval(updateInterval); // custom 선택 시 UI 리렌더링 유도
+                }}
+                className="bg-transparent border-none text-[10px] font-bold text-gray-400 hover:text-blue-400 focus:ring-0 cursor-pointer appearance-none text-right pr-0 ml-0.5 transition-colors outline-none"
+                style={{ WebkitAppearance: 'none', MozAppearance: 'none' }}
+              >
+                {[5, 10, 15, 30, 60].includes(updateInterval) ? null : <option value="custom" className="bg-[#1c1c1e] text-blue-400">직접입력 ({updateInterval}분)</option>}
+                <option value={5} className="bg-[#1c1c1e] text-gray-300">5분</option>
+                <option value={10} className="bg-[#1c1c1e] text-gray-300">10분</option>
+                <option value={15} className="bg-[#1c1c1e] text-gray-300">15분</option>
+                <option value={30} className="bg-[#1c1c1e] text-gray-300">30분</option>
+                <option value={60} className="bg-[#1c1c1e] text-gray-300">60분</option>
+                <option value="custom" className="bg-[#1c1c1e] text-gray-300">직접입력...</option>
+              </select>
+
+              {![5, 10, 15, 30, 60].includes(updateInterval) && (
+                <input
+                  type="number"
+                  min="1"
+                  max="1440"
+                  value={updateInterval}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (val > 0) handleIntervalChange(val);
+                  }}
+                  className="w-10 bg-[#1c1c1e] border border-gray-700 rounded ml-1 text-[10px] px-1 py-0.5 text-center text-blue-400 focus:outline-none focus:border-blue-500"
+                />
+              )}
+
+              <span className="text-gray-500 ml-1">마다 자동 갱신</span>
+              {/* Custom Arrow for Dropdown */}
+              {[5, 10, 15, 30, 60].includes(updateInterval) && (
+                <i className="fas fa-chevron-down text-[8px] text-gray-600 ml-1 group-hover:text-blue-500 transition-colors pointer-events-none absolute right-full mr-1 opacity-0 group-hover:opacity-100"></i>
+              )}
+            </div>
+            <div className="text-[10px] text-gray-500 font-medium flex items-center gap-1.5">
+              <span className="w-1 h-1 rounded-full bg-gray-600"></span>
+              시그널 분석: 매일 15:40 (KST)
+            </div>
+            {lastUpdated && (
+              <div className="text-[10px] text-emerald-500/70 font-bold flex items-center gap-1.5 mt-0.5">
+                <span className="w-1 h-1 rounded-full bg-emerald-500 animate-pulse"></span>
+                마지막 업데이트: {lastUpdated}
+              </div>
+            )}
+          </div>
+
           {!useTodayMode && (
-            <div className="flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
+            <div className="flex items-center gap-2 animate-in fade-in slide-in-from-top-1 mt-1">
               <input
                 type="date"
                 value={targetDate}
@@ -262,7 +361,7 @@ export default function KRMarketOverview() {
           </div>
           <h3 className="text-sm font-bold text-gray-400 mb-4 flex items-center gap-2 relative z-10">
             KR Market Gate
-            <Tooltip content="시장 강도(Score)와 수급 상태를 종합 분석한 마켓 타이밍 지표입니다." position="bottom">
+            <Tooltip content="시장 강도(Score)와 수급 상태를 종합 분석한 마켓 타이밍 지표입니다." position="bottom" align="left">
               <i className="fas fa-question-circle text-gray-600 hover:text-gray-300 transition-colors cursor-help text-[10px]"></i>
             </Tooltip>
             <button
@@ -354,7 +453,7 @@ export default function KRMarketOverview() {
           <div className="absolute top-0 right-0 w-20 h-20 bg-rose-500/10 rounded-full blur-[25px] -translate-y-1/2 translate-x-1/2"></div>
           <div className="flex items-center gap-2 mb-1">
             <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Today&apos;s Signals</div>
-            <Tooltip content="오늘 포착된 VCP 패턴 + 수급 유입 종목 수입니다." position="bottom">
+            <Tooltip content="오늘 포착된 VCP 패턴 + 수급 유입 종목 수입니다." position="bottom" align="left">
               <i className="fas fa-question-circle text-gray-600 hover:text-gray-300 transition-colors cursor-help text-[10px]"></i>
             </Tooltip>
           </div>
@@ -370,7 +469,7 @@ export default function KRMarketOverview() {
           <div className="flex justify-between items-start">
             <div className="flex items-center gap-2 mb-1">
               <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">VCP Strategy</div>
-              <Tooltip content="VCP 전략(변동성 축소 패턴)의 과거 성과(승률) 분석 결과입니다." position="bottom">
+              <Tooltip content="VCP 전략(변동성 축소 패턴)의 과거 성과(승률) 분석 결과입니다." position="bottom" align="left">
                 <i className="fas fa-question-circle text-gray-600 hover:text-gray-300 transition-colors cursor-help text-[10px]"></i>
               </Tooltip>
             </div>
@@ -395,8 +494,8 @@ export default function KRMarketOverview() {
           <div className="absolute top-0 right-0 w-20 h-20 bg-emerald-500/10 rounded-full blur-[25px] -translate-y-1/2 translate-x-1/2"></div>
           <div className="flex justify-between items-start">
             <div className="flex items-center gap-2 mb-1">
-              <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Closing Bet</div>
-              <Tooltip content="종가베팅 전략(장 마감 전 진입)의 성과 분석 결과입니다." position="bottom">
+              <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">종가베팅</div>
+              <Tooltip content="종가베팅 전략(장 마감 전 진입)의 성과 분석 결과입니다." position="bottom" align="left">
                 <i className="fas fa-question-circle text-gray-600 hover:text-gray-300 transition-colors cursor-help text-[10px]"></i>
               </Tooltip>
             </div>
@@ -499,12 +598,12 @@ export default function KRMarketOverview() {
               <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mb-1">S&P 500</div>
               <div className="flex items-end gap-2">
                 <span className="text-xl font-black text-white">
-                  {loading ? '--' : gateData?.global_indices?.sp500?.value?.toLocaleString() ?? '--'}
+                  {loading ? '--' : gateData?.indices?.sp500?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.global_indices && (
-                  <span className={`text-xs font-bold mb-0.5 ${(gateData.global_indices.sp500.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
-                    <i className={`fas fa-caret-${(gateData.global_indices.sp500.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
-                    {(gateData.global_indices.sp500.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.global_indices.sp500.change_pct?.toFixed(1)}%
+                {gateData?.indices?.sp500 && (
+                  <span className={`text-xs font-bold mb-0.5 ${(gateData.indices.sp500.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                    <i className={`fas fa-caret-${(gateData.indices.sp500.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
+                    {(gateData.indices.sp500.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.indices.sp500.change_pct?.toFixed(1)}%
                   </span>
                 )}
               </div>
@@ -514,12 +613,12 @@ export default function KRMarketOverview() {
               <div className="text-[10px] text-gray-500 font-bold uppercase tracking-wider mb-1">NASDAQ</div>
               <div className="flex items-end gap-2">
                 <span className="text-xl font-black text-white">
-                  {loading ? '--' : gateData?.global_indices?.nasdaq?.value?.toLocaleString() ?? '--'}
+                  {loading ? '--' : gateData?.indices?.nasdaq?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.global_indices && (
-                  <span className={`text-xs font-bold mb-0.5 ${(gateData.global_indices.nasdaq.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
-                    <i className={`fas fa-caret-${(gateData.global_indices.nasdaq.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
-                    {(gateData.global_indices.nasdaq.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.global_indices.nasdaq.change_pct?.toFixed(1)}%
+                {gateData?.indices?.nasdaq && (
+                  <span className={`text-xs font-bold mb-0.5 ${(gateData.indices.nasdaq.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
+                    <i className={`fas fa-caret-${(gateData.indices.nasdaq.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
+                    {(gateData.indices.nasdaq.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.indices.nasdaq.change_pct?.toFixed(1)}%
                   </span>
                 )}
               </div>
@@ -546,7 +645,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   {loading ? '--' : gateData?.commodities?.gold?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.commodities && (
+                {gateData?.commodities?.gold && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.commodities.gold.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.commodities.gold.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.commodities.gold.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.commodities.gold.change_pct?.toFixed(1)}%
@@ -561,7 +660,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   {loading ? '--' : gateData?.commodities?.silver?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.commodities && (
+                {gateData?.commodities?.silver && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.commodities.silver.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.commodities.silver.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.commodities.silver.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.commodities.silver.change_pct?.toFixed(1)}%
@@ -576,7 +675,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   ${loading ? '--' : gateData?.commodities?.us_gold?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.commodities && (
+                {gateData?.commodities?.us_gold && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.commodities.us_gold?.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.commodities.us_gold?.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.commodities.us_gold?.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.commodities.us_gold?.change_pct?.toFixed(1)}%
@@ -591,7 +690,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   ${loading ? '--' : gateData?.commodities?.us_silver?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.commodities && (
+                {gateData?.commodities?.us_silver && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.commodities.us_silver?.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.commodities.us_silver?.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.commodities.us_silver?.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.commodities.us_silver?.change_pct?.toFixed(1)}%
@@ -621,7 +720,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   {loading ? '--' : gateData?.crypto?.btc?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.crypto && (
+                {gateData?.crypto?.btc && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.crypto.btc.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.crypto.btc.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.crypto.btc.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.crypto.btc.change_pct?.toFixed(1)}%
@@ -636,7 +735,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   {loading ? '--' : gateData?.crypto?.eth?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.crypto && (
+                {gateData?.crypto?.eth && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.crypto.eth.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.crypto.eth.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.crypto.eth.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.crypto.eth.change_pct?.toFixed(1)}%
@@ -651,7 +750,7 @@ export default function KRMarketOverview() {
                 <span className="text-xl font-black text-white">
                   {loading ? '--' : gateData?.crypto?.xrp?.value?.toLocaleString() ?? '--'}
                 </span>
-                {gateData?.crypto && (
+                {gateData?.crypto?.xrp && (
                   <span className={`text-xs font-bold mb-0.5 ${(gateData.crypto.xrp.change_pct ?? 0) >= 0 ? 'text-rose-400' : 'text-blue-400'}`}>
                     <i className={`fas fa-caret-${(gateData.crypto.xrp.change_pct ?? 0) >= 0 ? 'up' : 'down'} mr-0.5`}></i>
                     {(gateData.crypto.xrp.change_pct ?? 0) >= 0 ? '+' : ''}{gateData.crypto.xrp.change_pct?.toFixed(1)}%

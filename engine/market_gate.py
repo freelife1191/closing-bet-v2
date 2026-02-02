@@ -152,14 +152,13 @@ class MarketGate:
         try:
             import yfinance as yf
             import pandas as pd
+            import math
             
             ticker_map = {
                 'sp500': '^GSPC', 
                 'nasdaq': '^IXIC',
                 'kospi': '^KS11', # KOSPI 지수
                 'kosdaq': '^KQ11', # KOSDAQ 지수
-                'gold': 'GC=F',
-                'silver': 'SI=F',
                 'us_gold': 'GC=F',
                 'us_silver': 'SI=F',
                 'btc': 'BTC-USD',
@@ -172,21 +171,24 @@ class MarketGate:
             # 날짜 설정
             end_date = None
             if target_date:
-                from datetime import timedelta
+                # from datetime import timedelta (Used module level)
                 dt = datetime.strptime(target_date, '%Y-%m-%d')
                 end_date = (dt + timedelta(days=1)).strftime('%Y-%m-%d')
                 
             try:
-                # period='1mo' ensures enough history for calculation
-                data = yf.download(symbols, period='1mo' if not end_date else None, end=end_date, progress=False)
-            except:
+                # threads=False로 설정하여 Flask 환경에서의 잠재적 이슈 방지
+                data = yf.download(symbols, period='1mo' if not end_date else None, end=end_date, progress=False, threads=False)
+            except Exception as e:
+                logger.error(f"yfinance download failed: {e}")
                 return {}
 
             if data.empty:
+                logger.warning("yfinance returned empty data")
                 return {}
                 
             result = {'indices': {}, 'commodities': {}, 'crypto': {}}
             
+            # Helper to safely extract latest value
             def extract_val(symbol):
                 try:
                     series = None
@@ -194,40 +196,148 @@ class MarketGate:
                     if isinstance(data.columns, pd.MultiIndex):
                         if symbol in data['Close'].columns:
                             series = data['Close'][symbol].dropna()
-                    elif symbol in data.columns:
+                    elif symbol in data.columns: # Flattened columns case
+                         series = data[symbol].dropna() # Assuming column name is just symbol?
+                         # yf.download usually returns "Close" as column if single ticker?
+                         if series.empty and 'Close' in data.columns:
+                             series = data['Close'].dropna()
+                    else:
+                        # Fallback for single ticker result where columns might be ['Open', 'High', ..., 'Close']
+                        if 'Close' in data.columns:
                             series = data['Close'].dropna()
-                    
+
                     if series is None or series.empty:
-                        return 0, 0
+                        return 0.0, 0.0
                     
-                    # Timezone & Date Filtering
-                    # yfinance returns timezone-aware index often.
-                    series.index = series.index.tz_localize(None)
+                    # Timezone handling: using tz_localize(None) strictly
+                    try:
+                        if series.index.tz is not None:
+                            series.index = series.index.tz_localize(None)
+                    except:
+                        pass
                     
                     if target_date:
                         target_ts = pd.to_datetime(target_date)
                         series = series[series.index <= target_ts]
                         
                     if len(series) < 2:
-                        if len(series) == 1: return float(series.iloc[-1]), 0
-                        return 0, 0
+                        if len(series) == 1: 
+                            val = float(series.iloc[-1])
+                            return (0.0 if math.isnan(val) else val), 0.0
+                        return 0.0, 0.0
                         
                     latest = float(series.iloc[-1])
                     prev = float(series.iloc[-2])
-                    change = ((latest - prev) / prev) * 100
+                    
+                    if math.isnan(latest): latest = 0.0
+                    if math.isnan(prev) or prev == 0: 
+                        change = 0.0
+                    else:
+                        change = ((latest - prev) / prev) * 100
+                        
                     return latest, change
-                except Exception:
-                    return 0, 0
+                except Exception as e:
+                    logger.debug(f"Error extracting {symbol}: {e}")
+                    return 0.0, 0.0
 
             # 인덱스
-            for key in ['sp500', 'nasdaq', 'kospi', 'kosdaq']:
+            # 1. Global Indices (yfinance)
+            for key in ['sp500', 'nasdaq']:
                 v, c = extract_val(ticker_map[key])
                 result['indices'][key] = {'value': v, 'change_pct': c}
+
+            # 2. Korean Indices (pykrx)
+            try:
+                from pykrx import stock
+                from datetime import datetime
+                today = datetime.now().strftime("%Y%m%d")
+                
+                # KOSPI (1001), KOSDAQ (2001)
+                for key, ticker in [('kospi', '1001'), ('kosdaq', '2001')]:
+                    try:
+                        # 최근 5일치 가져와서 최신값 사용
+                        start_date = (datetime.now() - pd.Timedelta(days=5)).strftime("%Y%m%d")
+                        df = stock.get_index_ohlcv_by_date(start_date, today, ticker)
+                        
+                        if not df.empty:
+                            latest = df.iloc[-1]
+                            close_val = float(latest['종가'])
+                            
+                            # 등락률 계산
+                            if '등락률' in df.columns:
+                                change_pct = float(latest['등락률'])
+                            else:
+                                if len(df) >= 2:
+                                    prev = float(df.iloc[-2]['종가'])
+                                    change_pct = ((close_val - prev) / prev) * 100
+                                else:
+                                    change_pct = 0.0
+                                    
+                            result['indices'][key] = {'value': close_val, 'change_pct': change_pct}
+                        else:
+                            # Fallback to yfinance
+                            v, c = extract_val(ticker_map[key])
+                            result['indices'][key] = {'value': v, 'change_pct': c}
+                            
+                    except Exception as e:
+                        logger.error(f"pykrx fetch failed for {key}: {e}")
+                        # Fallback
+                        v, c = extract_val(ticker_map[key])
+                        result['indices'][key] = {'value': v, 'change_pct': c}
+
+            except ImportError:
+                 # pykrx 없으면 yfinance fallback
+                 for key in ['kospi', 'kosdaq']:
+                    v, c = extract_val(ticker_map[key])
+                    result['indices'][key] = {'value': v, 'change_pct': c}
             
-            # 원자재 & 크립토
-            for key in ['gold', 'silver', 'us_gold', 'us_silver']:
+            # 원자재 (US) & 크립토
+            for key in ['us_gold', 'us_silver']:
                 v, c = extract_val(ticker_map[key])
                 result['commodities'][key] = {'value': v, 'change_pct': c}
+
+            # 원자재 (KRX) - ETF 사용
+            # KRX 금: 411060 (ACE KRX금현물), KRX 은: 144600 (KODEX 은선물(H))
+            try:
+                from pykrx import stock
+                krx_commodities = {
+                    'gold': '411060',  # ACE KRX금현물
+                    'silver': '144600' # KODEX 은선물(H)
+                }
+                
+                # 오늘 날짜 (장 마감 전이면 전일 데이터일 수 있음)
+                today_str = datetime.now().strftime("%Y%m%d")
+                start_str = (datetime.now() - timedelta(days=5)).strftime("%Y%m%d")
+
+                for key, ticker in krx_commodities.items():
+                    try:
+                        df = stock.get_market_ohlcv_by_date(start_str, today_str, ticker)
+                        if not df.empty:
+                            latest = df.iloc[-1]
+                            val = float(latest['종가'])
+                            
+                            # 등락률
+                            if '등락률' in df.columns:
+                                chg = float(latest['등락률'])
+                            else:
+                                if len(df) >= 2:
+                                    prev = float(df.iloc[-2]['종가'])
+                                    chg = ((val - prev) / prev) * 100
+                                else:
+                                    chg = 0.0
+                                    
+                            result['commodities'][key] = {'value': val, 'change_pct': chg}
+                        else:
+                            # 데이터 없으면 0 처리
+                            result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
+                    except Exception as e:
+                        logger.warning(f"KRX commodity fetch failed ({key}): {e}")
+                        result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
+
+            except ImportError:
+                 logger.warning("pykrx not installed, skipping KRX commodities")
+                 result['commodities']['gold'] = {'value': 0.0, 'change_pct': 0.0}
+                 result['commodities']['silver'] = {'value': 0.0, 'change_pct': 0.0}
                 
             for key in ['btc', 'eth', 'xrp']:
                 v, c = extract_val(ticker_map[key])
@@ -236,77 +346,67 @@ class MarketGate:
             return result
             
         except Exception as e:
-            logger.warning(f"Global data error: {e}")
+            logger.error(f"Global data processing error: {e}")
             return {}
 
     def _get_sector_data(self, target_date: str = None) -> dict:
-        """주요 섹터 ETF 등락률 수집"""
+        """주요 섹터 ETF 등락률 수집 (pykrx 사용)"""
         try:
-            import yfinance as yf
+            from pykrx import stock
+            from datetime import datetime
             import pandas as pd
             
             # 주요 섹터 ETF (KODEX/TIGER)
-            # 한글 키 사용 (프론트엔드 직접 표시용)
+            # pykrx는 6자리 종목코드 사용
             sectors = {
-                '반도체': '091160.KS',      # KODEX 반도체
-                '2차전지': '305720.KS',     # TIGER 2차전지테마
-                '자동차': '091180.KS',      # KODEX 자동차
-                '헬스케어': '266420.KS',    # KODEX 헬스케어
-                'IT': '139260.KS',          # TIGER 200 IT
-                '은행': '091170.KS',        # KODEX 은행
-                '철강': '139240.KS',        # TIGER 200 철강소재
-                '증권': '102970.KS',        # KODEX 증권
-                'KOSPI 200': '^KS200'       # KOSPI 200 지수
+                '반도체': '091160',      # KODEX 반도체
+                '2차전지': '305720',     # TIGER 2차전지테마
+                '자동차': '091180',      # KODEX 자동차
+                '헬스케어': '266420',    # KODEX 헬스케어
+                'IT': '139260',          # TIGER 200 IT
+                '은행': '091170',        # KODEX 은행
+                '철강': '139240',        # TIGER 200 철강소재
+                '증권': '102970',        # KODEX 증권
+                'KOSPI 200': '069500'    # KODEX 200 (지수 대용)
             }
             
-            symbols = list(sectors.values())
+            today = datetime.now().strftime("%Y%m%d")
+            # 최근 5일 데이터 조회 (안전하게)
+            start_date = (datetime.now() - timedelta(days=5)).strftime("%Y%m%d")
             
-            end_date = None
-            if target_date:
-                from datetime import timedelta
-                dt = datetime.strptime(target_date, '%Y-%m-%d')
-                end_date = (dt + timedelta(days=1)).strftime('%Y-%m-%d')
-
-            try:
-                data = yf.download(symbols, period='1mo' if not end_date else None, end=end_date, progress=False)
-            except:
-                return {}
-                
             result = {}
             
-            if data.empty:
-                return {}
-
-            # Reuse extraction logic (simplified)
             for name, ticker in sectors.items():
                 try:
-                    series = None
-                    if isinstance(data.columns, pd.MultiIndex):
-                        if ticker in data['Close'].columns:
-                            series = data['Close'][ticker].dropna()
-                    elif ticker in data.columns:
-                        series = data['Close'].dropna() # Single ticker? unlikely for list
-
-                    if series is None or series.empty:
-                        result[name] = 0
-                        continue
-
-                    series.index = series.index.tz_localize(None)
-                    if target_date:
-                        target_ts = pd.to_datetime(target_date)
-                        series = series[series.index <= target_ts]
+                    # pykrx OHLCV 조회
+                    df = stock.get_market_ohlcv_by_date(start_date, today, ticker)
                     
-                    if len(series) < 2:
-                        result[name] = 0
+                    if df.empty:
+                        result[name] = 0.0
+                        continue
+                        
+                    latest = df.iloc[-1]
+                    
+                    # 등락률 확인
+                    if '등락률' in df.columns:
+                        change_pct = float(latest['등락률'])
                     else:
-                        latest = float(series.iloc[-1])
-                        prev = float(series.iloc[-2])
-                        change = ((latest - prev) / prev) * 100
-                        result[name] = round(change, 2)
-                except:
-                    result[name] = 0
+                        # 수동 계산
+                        if len(df) >= 2:
+                            curr_close = float(latest['종가'])
+                            prev_close = float(df.iloc[-2]['종가'])
+                            change_pct = ((curr_close - prev_close) / prev_close) * 100
+                        else:
+                            change_pct = 0.0
+                            
+                    result[name] = round(change_pct, 2)
+                    
+                except Exception as e:
+                    logger.warning(f"Sector data fetch failed ({name}): {e}")
+                    result[name] = 0.0
                     
             return result
+            
         except Exception as e:
             logger.warning(f"Sector data error: {e}")
             return {}
@@ -385,16 +485,32 @@ class MarketGate:
     def _get_usd_krw(self) -> float:
         """환율 조회 (yfinance) - 실패 시 1350(SAFE) 반환"""
         try:
-            ticker = "KRW=X"
-            data = yf.Ticker(ticker)
-            hist = data.history(period="1d")
-            if not hist.empty:
-                rate = hist['Close'].iloc[-1]
-                logger.info(f"현재 환율: {rate:.2f} 원")
-                return rate
+            # 주말에는 환율 시장이 닫혀있으므로 기본값 반환 (불필요한 API 호출 방지)
+            now = datetime.now()
+            if now.weekday() >= 5:  # 토,일
+                logger.debug("주말 - 환율 기본값 사용 (1350원)")
+                return 1350.0
+            
+            # yfinance 에러 로그 임시 억제
+            import logging as _logging
+            yf_logger = _logging.getLogger('yfinance')
+            original_level = yf_logger.level
+            yf_logger.setLevel(_logging.CRITICAL)
+            
+            try:
+                ticker = "USDKRW=X"
+                data = yf.Ticker(ticker)
+                hist = data.history(period="1d")
+                if not hist.empty:
+                    rate = hist['Close'].iloc[-1]
+                    logger.info(f"현재 환율: {rate:.2f} 원")
+                    return rate
+            finally:
+                yf_logger.setLevel(original_level)
+                
             return 1350.0
         except Exception as e:
-            logger.error(f"환율 조회 실패: {e}")
+            logger.warning(f"환율 조회 실패 (기본값 사용): {e}")
             return 1350.0
 
     def _load_supply_data(self) -> Dict:
@@ -405,6 +521,11 @@ class MarketGate:
         
         try:
             df = pd.read_csv(filepath)
+            
+            if df.empty:
+                logger.warning(f"수급 데이터 파일이 비어있습니다: {filepath}")
+                return {}
+
             df = df.sort_values('date')
             latest = df.iloc[-1]
             return {

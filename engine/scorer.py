@@ -256,11 +256,11 @@ class Scorer:
         - 거래량 배수 2.0배 미만 제외 (필수)
         
         [단순화된 등급 기준]
-        S급: 1조원+, 10%+, 점수 10+
-        A급: 5,000억+, 점수 8+
-        B급: 1,000억+, 점수 6+
-        C급: 500억~1,000억, 점수 6+ (소형 우량)
-        D급: 500억~1,000억, 거래량배수 2.0+ (기본)
+        S급: 1조원+, 10%+, 점수 10+, 거래량배수 5.0+
+        A급: 5,000억+, 5%+, 점수 8+, 거래량배수 3.0+
+        B급: 1,000억+, 4%+, 점수 6+, 거래량배수 2.0+
+        C급: 500억+, 5%+, 점수 8+, 거래량배수 3.0+
+        D급: 500억+, 4%+, 점수 6+, 거래량배수 2.0+
         """
         trading_value = stock.trading_value
         change_pct = stock.change_pct
@@ -271,7 +271,8 @@ class Scorer:
             volume_ratio = score_details.get('volume_ratio', 0.0)
         
         # 1. 공통 필터 (Common Exclusion)
-        if trading_value < 30_000_000_000:
+        # 1. 공통 필터 (Common Exclusion)
+        if trading_value < 50_000_000_000:
             return None
             
         if volume_ratio < 2.0:
@@ -287,26 +288,31 @@ class Scorer:
             return Grade.S
             
         # [A급] 대형 우량주
-        # 조건: 거래대금 5,000억 이상 AND 점수 8점 이상
+        # 조건: 거래대금 5,000억 이상 AND 등락률 3% 이상 AND 점수 8점 이상
         if (trading_value >= 500_000_000_000 and 
+            change_pct >= 3.0 and
             score.total >= 8):
             return Grade.A
             
         # [B급] 중형 주도주
-        # 조건: 거래대금 1,000억 이상 AND 점수 6점 이상
+        # 조건: 거래대금 1,000억 이상 AND 등락률 4% 이상 AND 점수 6점 이상
         if (trading_value >= 100_000_000_000 and 
+            change_pct >= 4.0 and
             score.total >= 6):
             return Grade.B
             
         # [C급] 강소 주도주 (소형)
-        # 조건: 거래대금 500억 이상 AND 점수 6점 이상
+        # 조건: 거래대금 500억 이상 AND 등락률 5% 이상 AND 점수 8점 이상
         if (trading_value >= 50_000_000_000 and 
-            score.total >= 6):
+            change_pct >= 5.0 and
+            score.total >= 8):
             return Grade.C
             
         # [D급] 조건부 관망 (소형)
-        # 조건: 거래대금 500억 이상 AND 거래량 배수 2배 이상 (위 점수 조건 미달 시)
+        # 조건: 거래대금 500억 이상 AND 등락률 4% 이상 AND 점수 6점 이상 AND 거래량 배수 2배 이상 (위 점수 조건 미달 시)
         if (trading_value >= 50_000_000_000 and 
+            change_pct >= 4.0 and
+            score.total >= 6 and
             volume_ratio >= 2.0):
             return Grade.D
         

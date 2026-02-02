@@ -26,7 +26,7 @@ class SignalTracker:
     """시그널 추적 및 성과 기록"""
     
     def __init__(self, data_dir: str = None):
-        self.data_dir = data_dir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        self.data_dir = data_dir or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
         self.signals_log_path = os.path.join(self.data_dir, 'signals_log.csv')
         self.performance_path = os.path.join(self.data_dir, 'strategy_performance.json')
         
@@ -120,48 +120,111 @@ class SignalTracker:
             logger.error("❌ 수급 데이터 파일이 없습니다")
             return pd.DataFrame()
         
-        df = pd.read_csv(inst_path, encoding='utf-8-sig')
-        df['ticker'] = df['ticker'].astype(str).str.zfill(6)
-        
-        # 기본 필터: 외인 매수 + 수급지수 60 이상
-        signals = df[
-            (df['foreign_net_buy_5d'] >= self.strategy_params['foreign_min']) &
-            (df['supply_demand_index'] >= 60)
-        ].copy()
-        
-        logger.info(f"   기본 필터 통과: {len(signals)}개 종목")
-        
-        # VCP 필터 적용
-        vcp_signals = []
-        for _, row in signals.iterrows():
-            ticker = row['ticker']
-            is_vcp, vcp_info = self.detect_vcp_forming(ticker)
+        try:
+            # Raw Data 로드
+            raw_df = pd.read_csv(inst_path, encoding='utf-8-sig')
+            raw_df['ticker'] = raw_df['ticker'].astype(str).str.zfill(6)
             
-            if is_vcp:
-                signal = {
-                    'signal_date': datetime.now().strftime('%Y-%m-%d'),
-                    'ticker': ticker,
-                    'name': row.get('name', ''),
-                    'foreign_5d': row['foreign_net_buy_5d'],
-                    'inst_5d': row.get('institutional_net_buy_5d', 0),
-                    'score': row['supply_demand_index'],
-                    'contraction_ratio': vcp_info.get('contraction_ratio'),
-                    'entry_price': vcp_info.get('current_price'),
-                    'status': 'OPEN',
-                    'exit_price': None,
-                    'exit_date': None,
-                    'return_pct': None,
-                    'hold_days': 0
-                }
-                vcp_signals.append(signal)
-        
-        signals_df = pd.DataFrame(vcp_signals)
-        
-        if not signals_df.empty:
-            self._append_to_log(signals_df)
-        
-        logger.info(f"✅ 오늘 VCP 시그널: {len(signals_df)}개")
-        return signals_df
+            # 수급 데이터 가공 (5일 누적 및 점수 계산)
+            processed_data = []
+            
+            # 종목별 그룹화
+            for ticker, group in raw_df.groupby('ticker'):
+                group = group.sort_values('date')
+                if len(group) < 5:
+                    continue
+                
+                recent = group.tail(5)
+                foreign_5d = recent['foreign_buy'].sum()
+                inst_5d = recent['inst_buy'].sum()
+                
+                # 수급 점수 계산 (init_data.py 로직 참조)
+                score = 0
+                # 외국인
+                if foreign_5d > 1000000000: score += 40
+                elif foreign_5d > 500000000: score += 25
+                elif foreign_5d > 0: score += 10
+                
+                # 기관
+                if inst_5d > 500000000: score += 30
+                elif inst_5d > 200000000: score += 20
+                elif inst_5d > 0: score += 10
+                
+                # 연속 매수
+                consecutive = 0
+                for val in reversed(recent['foreign_buy'].values):
+                    if val > 0: consecutive += 1
+                    else: break
+                score += min(consecutive * 6, 30)
+                
+                # 1차 필터: 외인 매수 최소금액 & 점수 커트라인 (60 -> 40 완화)
+                if foreign_5d >= self.strategy_params['foreign_min'] and score >= 40:
+                    processed_data.append({
+                        'ticker': ticker,
+                        'foreign_net_buy_5d': foreign_5d,
+                        'institutional_net_buy_5d': inst_5d,
+                        'supply_demand_index': score
+                    })
+            
+            df = pd.DataFrame(processed_data)
+            
+            if df.empty:
+                logger.info("   조건을 만족하는 수급 종목이 없습니다.")
+                return pd.DataFrame()
+            
+            logger.info(f"   기본 수급 필터 통과: {len(df)}개 종목")
+            
+            # VCP 필터 적용
+            vcp_signals = []
+            for _, row in df.iterrows():
+                ticker = row['ticker']
+                # 종목명 찾기 (korean_stocks_list.csv 활용 권장되나 여기선 생략하거나 로드)
+                name = str(ticker) # 임시
+                
+                is_vcp, vcp_info = self.detect_vcp_forming(ticker)
+                
+                if is_vcp:
+                    signal = {
+                        'signal_date': datetime.now().strftime('%Y-%m-%d'),
+                        'ticker': ticker,
+                        'name': name, # 이름은 나중에 매핑 필요할 수 있음
+                        'foreign_5d': row['foreign_net_buy_5d'],
+                        'inst_5d': row['institutional_net_buy_5d'],
+                        'score': row['supply_demand_index'],
+                        'contraction_ratio': vcp_info.get('contraction_ratio'),
+                        'entry_price': vcp_info.get('current_price'),
+                        'status': 'OPEN',
+                        'exit_price': None,
+                        'exit_date': None,
+                        'return_pct': None,
+                        'hold_days': 0
+                    }
+                    vcp_signals.append(signal)
+            
+            signals_df = pd.DataFrame(vcp_signals)
+            
+            # 종목명 보정 (korean_stocks_list.csv가 있다면)
+            stocks_path = os.path.join(self.data_dir, 'korean_stocks_list.csv')
+            if os.path.exists(stocks_path) and not signals_df.empty:
+                try:
+                    stocks_info = pd.read_csv(stocks_path, dtype={'ticker': str})
+                    stocks_info['ticker'] = stocks_info['ticker'].str.zfill(6)
+                    name_map = stocks_info.set_index('ticker')['name'].to_dict()
+                    signals_df['name'] = signals_df['ticker'].map(name_map).fillna(signals_df['ticker'])
+                except:
+                    pass
+            
+            if not signals_df.empty:
+                self._append_to_log(signals_df)
+            
+            logger.info(f"✅ 오늘 VCP 시그널: {len(signals_df)}개")
+            return signals_df
+            
+        except Exception as e:
+            logger.error(f"시그널 스캔 중 오류: {e}")
+            import traceback
+            traceback.print_exc()
+            return pd.DataFrame()
     
     def _append_to_log(self, new_signals: pd.DataFrame):
         """시그널 로그에 추가"""
@@ -302,6 +365,64 @@ class SignalTracker:
             score += 5.0
         
         return score
+
+
+        return score
+
+
+    async def analyze_signals_with_ai(self, signals_df: pd.DataFrame) -> pd.DataFrame:
+        """시그널 AI 분석 수행 (vcp_ai_analyzer 연동)"""
+        if signals_df.empty:
+            logger.warning("AI 분석할 시그널이 없습니다")
+            return signals_df
+
+        from engine.vcp_ai_analyzer import get_vcp_analyzer
+        analyzer = get_vcp_analyzer()
+        
+        if not analyzer.get_available_providers():
+            logger.warning("사용 가능한 AI Provider가 없습니다")
+            return signals_df
+        
+        logger.info(f"🤖 AI 분석 시작: {len(signals_df)}개 종목")
+        
+        # DataFrame -> List[Dict] 변환
+        stocks_to_analyze = []
+        for _, row in signals_df.iterrows():
+            stock_data = {
+                'ticker': row['ticker'],
+                'name': row['name'],
+                'current_price': row['entry_price'],
+                'vcp_score': row.get('score', 0),
+                'contraction_ratio': row.get('contraction_ratio', 0),
+                'foreign_5d': row['foreign_5d'],
+                'inst_5d': row['inst_5d']
+            }
+            stocks_to_analyze.append(stock_data)
+        
+        # Batch 분석 실행
+        ai_results = await analyzer.analyze_batch(stocks_to_analyze)
+        
+        # 결과 병합
+        results_list = []
+        for idx, row in signals_df.iterrows():
+            ticker = row['ticker']
+            ai_res = ai_results.get(ticker, {})
+            
+            # Gemini 결과
+            gemini = ai_res.get('gemini_recommendation')
+            if gemini:
+                row['ai_action'] = gemini.get('action')
+                row['ai_confidence'] = gemini.get('confidence')
+                row['ai_reason'] = gemini.get('reason')
+            else:
+                row['ai_action'] = 'N/A'
+                row['ai_confidence'] = 0
+                row['ai_reason'] = '분석 실패'
+                
+            results_list.append(row)
+            
+        logger.info("✅ AI 분석 완료")
+        return pd.DataFrame(results_list)
 
 
 # 편의 함수

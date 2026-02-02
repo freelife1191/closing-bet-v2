@@ -439,10 +439,10 @@ export default function DataStatusPage() {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/20 bg-emerald-500/5 text-xs text-emerald-400 font-medium mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            System Status
+            시스템 상태
           </div>
           <h2 className="text-4xl md:text-5xl font-bold tracking-tighter text-white leading-tight mb-2">
-            Data <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400">Status</span>
+            데이터 <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400">상태</span>
           </h2>
           <p className="text-gray-400 text-lg">데이터 파일 상태 및 업데이트 현황</p>
         </div>
@@ -522,7 +522,7 @@ export default function DataStatusPage() {
               className="flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-emerald-500/25"
             >
               <i className={`fas fa-sync-alt ${updating ? 'animate-spin' : ''}`}></i>
-              {updating ? 'Updating...' : 'Update All Data'}
+              {updating ? '업데이트 중...' : '전체 데이터 업데이트'}
             </button>
 
             {updating && (
@@ -531,7 +531,7 @@ export default function DataStatusPage() {
                 className="flex items-center gap-2 px-5 py-2.5 bg-red-500 hover:bg-red-600 text-white font-bold rounded-xl transition-all shadow-lg hover:shadow-red-500/25"
               >
                 <i className="fas fa-stop"></i>
-                Stop
+                중지
               </button>
             )}
           </div>
@@ -602,7 +602,7 @@ export default function DataStatusPage() {
                       ? 'bg-blue-500/20 text-blue-400'
                       : 'bg-white/5 hover:bg-emerald-500/20 text-gray-400 hover:text-emerald-400'
                       }`}
-                    title={`Update ${file.name}`}
+                    title={`${file.name} 업데이트`}
                   >
                     <i className={`fas fa-sync-alt text-xs ${updatingItem === file.name || updateItems.find(item => item.name === file.name)?.status === 'running'
                       ? 'animate-spin'
@@ -613,23 +613,23 @@ export default function DataStatusPage() {
                     ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                     : 'bg-red-500/10 text-red-400 border border-red-500/20'
                     }`}>
-                    {file.exists ? 'OK' : 'Missing'}
+                    {file.exists ? '정상' : '누락'}
                   </span>
                 </div>
               </div>
 
               <div className="space-y-2 text-sm">
                 <div className="flex justify-between">
-                  <span className="text-gray-500">Last Updated</span>
+                  <span className="text-gray-500">최근 업데이트</span>
                   <span className="text-gray-300 font-medium">{formatTimeAgo(file.lastModified)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-gray-500">File Size</span>
+                  <span className="text-gray-500">파일 크기</span>
                   <span className="text-gray-300 font-medium">{file.size}</span>
                 </div>
                 {file.rowCount !== null && (
                   <div className="flex justify-between">
-                    <span className="text-gray-500">Records</span>
+                    <span className="text-gray-500">레코드 수</span>
                     <span className="text-gray-300 font-medium">{file.rowCount.toLocaleString()}</span>
                   </div>
                 )}
@@ -640,7 +640,7 @@ export default function DataStatusPage() {
                   href={file.link}
                   className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 rounded-xl text-sm text-gray-400 hover:text-white transition-colors"
                 >
-                  View in {file.menu} <i className="fas fa-arrow-right text-xs"></i>
+                  {file.menu}에서 보기 <i className="fas fa-arrow-right text-xs"></i>
                 </a>
               )}
             </div>
@@ -652,7 +652,7 @@ export default function DataStatusPage() {
       <div className="p-4 rounded-xl bg-[#1c1c1e]/50 border border-white/5">
         <p className="text-xs text-gray-500">
           <i className="fas fa-folder mr-2"></i>
-          Data Directory: <code className="text-gray-400">./data/</code>
+          데이터 디렉토리: <code className="text-gray-400">./data/</code>
         </p>
       </div>
 

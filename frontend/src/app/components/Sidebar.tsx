@@ -2,22 +2,35 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 
 export default function Sidebar() {
   const pathname = usePathname();
   const [isKrExpanded, setIsKrExpanded] = useState(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [profile, setProfile] = useState({ name: 'User', persona: '' });
+  const [profile, setProfile] = useState({ name: 'User', email: 'user@example.com', persona: '' });
+
+  useEffect(() => {
+    const savedProfile = localStorage.getItem('user_profile');
+    if (savedProfile) {
+      try {
+        setProfile(JSON.parse(savedProfile));
+      } catch (e) {
+        console.error("Failed to parse user profile from localStorage", e);
+      }
+    }
+  }, []);
 
   const isActive = (path: string) => pathname === path;
   const isGroupActive = (prefix: string) => pathname.startsWith(prefix);
 
-  const handleSaveSettings = async (name: string, persona: string) => {
-    // 실제 저장 로직은 여기에 구현 (예: localStorage 또는 백엔드 API 호출)
-    setProfile({ ...profile, name, persona });
-    // TODO: 백엔드 API 호출하여 사용자 정보 저장 (현재는 로컬 상태만 업데이트)
+  const handleSaveSettings = async (name: string, email: string, persona: string) => {
+    const newProfile = { ...profile, name, email, persona };
+    setProfile(newProfile);
+    localStorage.setItem('user_profile', JSON.stringify(newProfile));
+    // Dispatch event for other components to update
+    window.dispatchEvent(new Event('user-profile-updated'));
   };
 
   return (
@@ -29,7 +42,7 @@ export default function Sidebar() {
             M
           </div>
           <span className="text-xl font-bold bg-gradient-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent">
-            MarketFlow
+            마켓플로우
           </span>
         </Link>
 
@@ -71,7 +84,7 @@ export default function Sidebar() {
                     : 'text-gray-500 hover:text-gray-300'
                     }`}
                 >
-                  ● VCP Signals
+                  ● VCP 시그널
                 </Link>
                 <Link
                   href="/dashboard/kr/closing-bet"
@@ -103,7 +116,7 @@ export default function Sidebar() {
               }`}
           >
             <i className="fas fa-database w-5 text-center"></i>
-            Data Status
+            데이터 상태
           </Link>
         </nav>
 
@@ -116,7 +129,7 @@ export default function Sidebar() {
               <div className="absolute bottom-full left-4 right-4 mb-2 bg-[#252529] border border-white/10 rounded-xl shadow-xl overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-200">
                 <div className="p-3 border-b border-white/5">
                   <div className="text-sm font-bold text-white mb-0.5">{profile.name}</div>
-                  <div className="text-xs text-gray-400">user@example.com</div>
+                  <div className="text-xs text-gray-400">{profile.email}</div>
                 </div>
                 <div className="p-1 space-y-0.5">
                   <button

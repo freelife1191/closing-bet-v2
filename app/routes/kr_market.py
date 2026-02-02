@@ -68,6 +68,42 @@ def update_market_gate():
         return jsonify({'error': str(e)}), 500
 
 
+@kr_bp.route('/config/interval', methods=['GET', 'POST'])
+def handle_interval_config():
+    """Market Gate 업데이트 주기 조회 및 설정"""
+    try:
+        from services.scheduler import update_market_gate_interval
+        from engine.config import app_config
+        
+        if request.method == 'POST':
+            data = request.get_json(silent=True) or {}
+            new_interval = data.get('interval')
+            
+            if new_interval and isinstance(new_interval, int) and new_interval > 0:
+                # 1. Config 업데이트
+                app_config.MARKET_GATE_UPDATE_INTERVAL_MINUTES = new_interval
+                
+                # 2. Scheduler 업데이트
+                update_market_gate_interval(new_interval)
+                
+                return jsonify({
+                    'status': 'success', 
+                    'message': f'Updated interval to {new_interval} minutes',
+                    'interval': new_interval
+                })
+            else:
+                return jsonify({'error': 'Invalid interval'}), 400
+                
+        else: # GET
+            return jsonify({
+                'interval': app_config.MARKET_GATE_UPDATE_INTERVAL_MINUTES
+            })
+
+    except Exception as e:
+        logger.error(f"Interval Config Error: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
 def get_data_path(filename: str) -> str:
     """데이터 파일 경로 반환"""
     return os.path.join(DATA_DIR, filename)
@@ -155,7 +191,8 @@ def get_kr_signals():
                 latest_date = df['signal_date'].max()
                 if latest_date:
                     df = df[df['signal_date'] == latest_date]
-                    # 메타데이터를 위한 날짜 설정
+                    # [주의] '실시간' 요청이어도 오늘 데이터가 없으면 가장 최근 데이터를 반환함.
+                    # 프론트엔드에서 signal_date와 오늘 날짜를 비교하여 UI 처리 필요.
                     today = str(latest_date)
 
         if not df.empty:
@@ -169,15 +206,17 @@ def get_kr_signals():
                 signal_date = row.get('signal_date', '')
                 status = row.get('status', 'OPEN')
                 
-                # BLUEPRINT 필터링 조건 적용 (OPEN 상태만)
+                # 기본 필터: OPEN 상태만 표시
                 if status != 'OPEN':
                     continue
-                if contraction > 0.8:  # 수축 미완료 → 제외
+                # 60점 이상만 표시 (VCP 기준)
+                if score < 60:
                     continue
-                if foreign_5d < 0 and inst_5d < 0:  # 수급 모두 이탈 → 제외
-                    continue
-                if score < 50:  # 기본 점수 미달 → 제외
-                    continue
+                # 참고: 아래 필터링 조건은 비활성화됨
+                # if contraction > 0.8:  # 수축 미완료 → 제외
+                #     continue
+                # if foreign_5d < 0 and inst_5d < 0:  # 수급 모두 이탈 → 제외
+                #     continue
 
                 # BLUEPRINT Final Score 계산 (100점 만점)
                 contraction_score = (1 - contraction) * 100
@@ -210,33 +249,99 @@ def get_kr_signals():
         # Final Score 기준 정렬 후 Top 20 선정
         # ===================================================
         if signals:
-            signals = sorted(signals, key=lambda x: x.get('final_score', 0), reverse=True)[:20]
+            signals = sorted(signals, key=lambda x: x.get('score', 0), reverse=True)[:20]
 
         # ===================================================
         # 실시간 가격 업데이트 및 return_pct 계산
         # ===================================================
+        # ===================================================
+        # 실시간 가격 업데이트 및 return_pct 계산 (yfinance)
+        # ===================================================
         if signals:
             try:
-                prices_df = load_csv_file('daily_prices.csv')
-                if not prices_df.empty:
-                    prices_df['ticker'] = prices_df['ticker'].astype(str).str.zfill(6)
+                # 1. Ticker Map 로드 (존재 시)
+                yahoo_map = {}
+                ticker_map_path = os.path.join(DATA_DIR, 'kr_market', 'ticker_to_yahoo_map.csv') # Path adjusted to be safe or just relative
+                # DATA_DIR is '.../data', so just 'data/ticker_to_yahoo_map.csv' or similar. 
+                # Let's try standard locations.
+                possible_paths = [
+                    os.path.join(DATA_DIR, 'ticker_to_yahoo_map.csv'),
+                    os.path.join(DATA_DIR, 'kr_market', 'ticker_to_yahoo_map.csv')
+                ]
+                
+                for p in possible_paths:
+                    if os.path.exists(p):
+                        try:
+                            map_df = pd.read_csv(p, dtype={'ticker': str})
+                            if 'yahoo_ticker' in map_df.columns:
+                                yahoo_map = dict(zip(map_df['ticker'].str.zfill(6), map_df['yahoo_ticker']))
+                            break
+                        except:
+                            pass
+
+                # 2. yfinance용 티커 리스트 준비
+                import yfinance as yf
+                yf_tickers = []
+                signal_by_yf = {}
+                
+                for s in signals:
+                    t = str(s.get('ticker', '')).zfill(6)
+                    if not t: continue
+                    # 매핑 없으면 .KS 붙임 (대부분 KOSPI/KOSDAQ)
+                    yf_t = yahoo_map.get(t, f"{t}.KS")
+                    yf_tickers.append(yf_t)
+                    signal_by_yf[yf_t] = s
+
+                if yf_tickers:
+                    # 3. 1분봉 데이터 실시간 조회
+                    # progress=False, threads=True for speed
+                    price_data = yf.download(yf_tickers, period='1d', interval='1m', progress=False, threads=True)
                     
-                    for signal in signals:
-                        ticker = signal.get('ticker', '').zfill(6)
-                        stock_df = prices_df[prices_df['ticker'] == ticker]
+                    if not price_data.empty:
+                        # yfinance returns MultiIndex if multiple tickers, else DataFrame/Series
+                        # Normalized access to 'Close'
+                        closes = price_data['Close'] if 'Close' in price_data else price_data
                         
-                        if not stock_df.empty:
-                            stock_df = stock_df.sort_values('date')
-                            latest = stock_df.iloc[-1]
-                            current_price = float(latest.get('close', 0))
-                            
-                            if current_price > 0:
-                                signal['current_price'] = current_price
-                                entry_price = float(signal.get('entry_price', 0))
-                                if entry_price > 0:
-                                    signal['return_pct'] = round((current_price - entry_price) / entry_price * 100, 2)
+                        # Handle Single Ticker Case (Series)
+                        if len(yf_tickers) == 1:
+                            # It might be a Series if only one ticker download
+                            if isinstance(closes, pd.DataFrame):
+                                val = closes.iloc[-1].item()
+                            else:
+                                val = closes.iloc[-1]
+                                
+                            s = signal_by_yf[yf_tickers[0]]
+                            if pd.notna(val) and float(val) > 0:
+                                s['current_price'] = float(val)
+                                entry = float(s.get('entry_price', 0))
+                                if entry > 0:
+                                    s['return_pct'] = round((float(val) - entry) / entry * 100, 2)
+                        
+                        else:
+                            # Multi Ticker Case (DataFrame)
+                            for yf_t in yf_tickers:
+                                try:
+                                    # Check if column exists
+                                    if yf_t in closes.columns:
+                                        val = closes[yf_t].iloc[-1]
+                                        if pd.notna(val) and float(val) > 0:
+                                            s = signal_by_yf[yf_t]
+                                            s['current_price'] = float(val)
+                                            entry = float(s.get('entry_price', 0))
+                                            if entry > 0:
+                                                s['return_pct'] = round((float(val) - entry) / entry * 100, 2)
+                                except Exception as e:
+                                    # Specific ticker failure shouldn't stop others
+                                    pass
+
             except Exception as e:
-                logger.warning(f"실시간 가격 업데이트 실패: {e}")
+                logger.warning(f"실시간 가격 업데이트 실패 (yfinance): {e}")
+                # Fallback to CSV if yfinance fails? 
+                # Already have base values from CSV log (entry_price is mapped to current_price in initial load),
+                # so if valid, we keep it. If not, maybe retry fetching from daily_prices?
+                # The original code loaded daily_prices. Let's keep a small fallback if needed, 
+                # but user explicitly wanted yfinance logic.
+                pass
         
         # 총 스캔 종목 수 계산
         total_scanned = 0
@@ -278,6 +383,20 @@ def get_kr_signals_dates():
         return jsonify({'error': str(e)}), 500
 
 
+
+# VCP Screener Status State
+VCP_STATUS = {
+    'running': False,
+    'message': '',
+    'last_run': None,
+    'progress': 0
+}
+
+@kr_bp.route('/signals/status')
+def get_vcp_status():
+    """VCP 스크리너 상태 조회"""
+    return jsonify(VCP_STATUS)
+
 @kr_bp.route('/signals/run', methods=['POST'])
 def run_vcp_signals_screener():
     """
@@ -289,6 +408,10 @@ def run_vcp_signals_screener():
     """
     import threading
     
+    # 이미 실행 중이면 에러
+    if VCP_STATUS['running']:
+        return jsonify({'status': 'error', 'message': 'Already running'}), 409
+
     req_data = request.get_json(silent=True) or {}
     target_date = req_data.get('target_date', None)  # YYYY-MM-DD 형식
     max_stocks = req_data.get('max_stocks', 50)
@@ -296,30 +419,63 @@ def run_vcp_signals_screener():
     def _run_vcp_async(target_date_arg, max_stocks_arg):
         """백그라운드 VCP 스크리너 실행"""
         try:
+            VCP_STATUS['running'] = True
+            VCP_STATUS['progress'] = 0
+            
             if target_date_arg:
-                logger.info(f"[VCP 테스트 모드] 지정 날짜 기준 분석: {target_date_arg}")
+                msg = f"[VCP] 지정 날짜 분석 시작: {target_date_arg}"
             else:
-                logger.info("[VCP Screener] 실시간 분석 시작")
+                msg = "[VCP] 실시간 분석 시작"
+            
+            VCP_STATUS['message'] = msg
+            logger.info(msg)
+            print(f"\n{msg}", flush=True)  # [LOG] 강제 출력
                 
             from scripts import init_data
             
-            # 실제 데이터 기반 VCP 스크리너 실행 (init_data.py)
-            logger.info(f"[VCP Screener] init_data 기반 분석 실행 (Target: {target_date_arg})")
+            # 1. 최신 데이터 수집 (가격 업데이트)
+            VCP_STATUS['message'] = "가격 데이터 업데이트 중..."
+            logger.info(f"[VCP Screener] 최신 가격 데이터 수집 시작")
+            print(f"[VCP Screener] 최신 가격 데이터 수집 시작...", flush=True)
+            init_data.create_daily_prices(target_date=target_date_arg)
+            VCP_STATUS['progress'] = 30
             
-            # init_data.create_signals_log는 내부적으로 signals_log.csv에 저장하고 결과를 반환함
-            result_df = init_data.create_signals_log(target_date=target_date_arg)
+            # 1.5 수급 데이터 업데이트 (필수)
+            VCP_STATUS['message'] = "수급 데이터 분석 중..."
+            logger.info(f"[VCP Screener] 기관/외인 수급 데이터 업데이트")
+            print(f"[VCP Screener] 기관/외인 수급 데이터 업데이트...", flush=True)
+            init_data.create_institutional_trend(target_date=target_date_arg)
+            VCP_STATUS['progress'] = 50
+            
+            # 2. 실제 데이터 기반 VCP 스크리너 실행 (init_data.py) + AI 분석
+            VCP_STATUS['message'] = "VCP 패턴 분석 및 AI 진단 중..."
+            logger.info(f"[VCP Screener] VCP 시그널 분석 및 AI 수행")
+            print(f"[VCP Screener] VCP 시그널 분석 및 AI 수행...", flush=True)
+            
+            # run_ai=True로 AI 자동 수행
+            result_df = init_data.create_signals_log(target_date=target_date_arg, run_ai=True)
+            VCP_STATUS['progress'] = 100
             
             if isinstance(result_df, pd.DataFrame):
-                logger.info(f"[VCP Screener] 완료: {len(result_df)}개 시그널 감지")
+                success_msg = f"완료: {len(result_df)}개 시그널 감지"
             elif result_df:
-                logger.info("[VCP Screener] 완료: 성공")
+                success_msg = "완료: 성공"
             else:
-                logger.info("[VCP Screener] 조건 충족 종목 없음")
+                success_msg = "완료: 조건 충족 종목 없음"
+                
+            VCP_STATUS['message'] = success_msg
+            logger.info(f"[VCP Screener] {success_msg}")
+            print(f"[VCP Screener] {success_msg}\n", flush=True)
                 
         except Exception as e:
             logger.error(f"[VCP Screener] 실패: {e}")
+            print(f"[VCP Screener] ⛔️ 실패: {e}", flush=True)
+            VCP_STATUS['message'] = f"실패: {str(e)}"
             import traceback
             traceback.print_exc()
+        finally:
+             VCP_STATUS['running'] = False
+             VCP_STATUS['last_run'] = datetime.now().isoformat()
     
     try:
         thread = threading.Thread(target=_run_vcp_async, args=(target_date, max_stocks))
@@ -406,21 +562,18 @@ def get_kr_stock_chart(ticker):
 
 @kr_bp.route('/ai-analysis')
 def get_kr_ai_analysis():
-    """KR AI 분석 전체 - 현재 signals에 맞는 데이터 반환"""
+    """KR AI 분석 전체 - kr_ai_analysis.json 직접 읽기"""
     try:
         target_date = request.args.get('date')
         
-        # 1. 날짜별 파일 로드
+        # 1. 날짜별 파일 로드 (과거 데이터 요청 시)
         if target_date:
             try:
                 date_str = target_date.replace('-', '')
-                # common.py와 통일된 파일명
-                filename = f'ai_analysis_results_{date_str}.json'
-                analysis = load_json_file(filename)
-                
-                # Legacy 필명 지원
+                # 날짜별 파일 시도
+                analysis = load_json_file(f'kr_ai_analysis_{date_str}.json')
                 if not analysis:
-                    analysis = load_json_file(f'kr_ai_analysis_{date_str}.json')
+                    analysis = load_json_file(f'ai_analysis_results_{date_str}.json')
                     
                 if analysis:
                     return jsonify(analysis)
@@ -435,136 +588,31 @@ def get_kr_ai_analysis():
             except Exception as e:
                 logger.warning(f"과거 AI 분석 데이터 로드 실패: {e}")
                 
-        # 1. 현재 signals 가져오기 (signals_log.csv 또는 jongga_v2_latest.json)
-        current_tickers = set()
+        # 2. kr_ai_analysis.json 직접 로드 (VCP AI 분석 결과)
+        kr_ai_data = load_json_file('kr_ai_analysis.json')
+        if kr_ai_data and 'signals' in kr_ai_data and len(kr_ai_data['signals']) > 0:
+            # ticker 6자리 zfill 보정
+            for sig in kr_ai_data['signals']:
+                if 'ticker' in sig:
+                    sig['ticker'] = str(sig['ticker']).zfill(6)
+            
+            return jsonify(kr_ai_data)
         
-        # signals_log.csv 확인
-        df = load_csv_file('signals_log.csv')
-        if not df.empty:
-            for _, row in df.iterrows():
-                if row.get('status', '') == 'OPEN':
-                    current_tickers.add(str(row.get('ticker', '')).zfill(6))
-        
-        # jongga_v2_latest.json 확인
-        if not current_tickers:
-            jongga_data = load_json_file('jongga_v2_latest.json')
-            if jongga_data and 'signals' in jongga_data:
-                for sig in jongga_data['signals']:
-                    current_tickers.add(str(sig.get('stock_code', '')).zfill(6))
-        
-        # 2. 최신 AI 분석 결과 로드 (Sources: ai_analysis_results.json + jongga_v2_latest.json)
-        analysis_map = {}
-        
-        # Priority 1: ai_analysis_results.json
-        ai_file_data = load_json_file('ai_analysis_results.json')
-        if ai_file_data and 'signals' in ai_file_data:
-            for s in ai_file_data['signals']:
-                if 'ticker' in s:
-                    analysis_map[s['ticker']] = s
-        
-        # Priority 2: jongga_v2_latest.json (Screener 결과가 더 최신이거나 완전할 수 있음)
-        jongga_data = load_json_file('jongga_v2_latest.json')
-        if jongga_data and 'signals' in jongga_data:
-            for s in jongga_data['signals']:
-                ticker = str(s.get('stock_code', '')).zfill(6)
-                if ticker and ticker not in analysis_map:
-                    # Screener 결과에서 AI 데이터 추출
-                    # Screener runs LLM and saves it in 'score_details' or similar?
-                    # engine/models.py Signal structure implies ai_evaluation might be there but generated.py saves fields manually.
-                    # Let's check keys available in jongga_v2_latest.
-                    # Usually 'ai_evaluation' or keys matching 'gpt_recommendation' need to be constructed.
-                    
-                    # Assuming generator.py saves all fields via to_dict().
-                    # If signal object has LLM result, it might be in 'ai_evaluation' or custom fields.
-                    # generator.py creates Signal with llm_result passed to scorer.
-                    # We need to adapt it to frontend expected format.
-                    
-                    # Try to reconstruct basic AI info if structured AI data missing, 
-                    # but usually Screener signals have limited AI fields unless explicitly mapped.
-                    pass
-                    
-                # [Fix] jongga_v2_latest.json has rich data. Map it to frontend format.
-                if ticker:
-                    # If we already have explicit analysis, use it. Else try to map from signal.
-                    existing = analysis_map.get(ticker, {})
-                    
-                    # Extract recommendation if available
-                    # Note: engine/generator.py uses llm_result to calculate score but might not store full text in top level?
-                    # Check Signal.to_dict implementation in models.py if possible. Assuming 'message' or 'reason'.
-                    
-                    # If signals have LLM data, use it.
-                    # For now, if we lack data in analysis_map, we'll try to use what's in jongga.
-                    pass
+        # 3. ai_analysis_results.json 폴백
+        ai_data = load_json_file('ai_analysis_results.json')
+        if ai_data and 'signals' in ai_data and len(ai_data['signals']) > 0:
+            # ticker 6자리 zfill 보정
+            for sig in ai_data['signals']:
+                if 'ticker' in sig:
+                    sig['ticker'] = str(sig['ticker']).zfill(6)
+            
+            return jsonify(ai_data)
 
-        # [Important] If analysis_map is empty or missing current items, use jongga_v2_latest data directly
-        # because runScreener (v2) likely has the latest LLM results embedded.
-        
-        final_signals = []
-        
-        # Use current keys to fetch from map
-        for ticker in current_tickers:
-            if ticker in analysis_map:
-                final_signals.append(analysis_map[ticker])
-            else:
-                # If missing in dedicated analysis file, check jongga data
-                # Find signal in jongga_data
-                if jongga_data and 'signals' in jongga_data:
-                    found = next((s for s in jongga_data['signals'] if str(s.get('stock_code', '')).zfill(6) == ticker), None)
-                    if found:
-                        # Construct AI Analysis object from Signal
-                        # Note: Signal object in JSON might have 'ai_evaluation' or 'checklist' that contains reasons.
-                        # Frontend expects: { ticker, gpt_recommendation, gemini_recommendation }
-                        
-                        # Fallback: create a dummy or partial entry if real data exists
-                        score_details = found.get('score_details', {})
-                        # If 'ai_score' or similar exists...
-                        
-                        # Temporary: If engine doesn't explicitly save 'gemini_recommendation' structure, 
-                        # we can't fully recover it here without `models` change.
-                        # But typically v2 saves `ai_evaluation` or `llm_reason`.
-                        pass
-
-        # Since I cannot see models.py Signal.to_dict, I will implemented a robust merge strategy.
-        # Actually, let's just return what we have mapped or generated.
-        
-        # Refill analysis_map from Jongga V2 if Analysis file is missing/empty
-        if not analysis_map and jongga_data and 'signals' in jongga_data:
-            for s in jongga_data['signals']:
-                ticker = str(s.get('stock_code', '')).zfill(6)
-                # Try to extract AI info
-                # generator.py: _create_final_signal -> uses llm_result. 
-                # models.py Signal likely doesn't store raw llm_result unless added. 
-                # Scorer uses it for scoring.
-                
-                # Check for 'ai_evaluation' field
-                ai_eval = s.get('ai_evaluation')
-                if ai_eval:
-                    analysis_map[ticker] = {
-                        'ticker': ticker,
-                        'gemini_recommendation': ai_eval, # Assuming single source
-                        'generated_at': jongga_data.get('updated_at')
-                    }
-                    
-        # Convert map to list
-        if analysis_map:
-             return jsonify({
-                'signals': list(analysis_map.values()),
-                'generated_at': datetime.now().isoformat()
-            })
-
-
-        # 3. Dynamic Analysis (Fallback - but strictly limited)
-        # Dynamic generation is slow and fragile. If we have signals but no AI, it's better to show empty AI than timeout.
-        # Commenting out dynamic generation for broad queries to prevent 'Missing Data due to Timeout' 
-        # unless specifically requested?
-        # User complained about "missing data".
-        
+        # 4. 데이터 없음
         return jsonify({
-             'signals': [],
-             'message': 'AI 분석 데이터가 없습니다.'
+            'signals': [],
+            'message': 'AI 분석 데이터가 없습니다.'
         })
-
-        return jsonify(analysis)
 
     except Exception as e:
         logger.error(f"Error getting AI analysis: {e}")
@@ -673,7 +721,7 @@ def get_kr_market_gate():
 
 @kr_bp.route('/realtime-prices', methods=['POST'])
 def get_kr_realtime_prices():
-    """실시간 가격 일괄 조회"""
+    """실시간 가격 일괄 조회 (yfinance 우선, CSV 폴백)"""
     try:
         data = request.get_json() or {}
         tickers = data.get('tickers', [])
@@ -681,14 +729,79 @@ def get_kr_realtime_prices():
         if not tickers:
             return jsonify({'prices': {}})
 
-        # daily_prices.csv에서 최신 가격 조회
-        df = load_csv_file('daily_prices.csv')
         prices = {}
+        
+        # 1. yfinance 실시간 조회 시도 (평일 장중)
+        try:
+            import yfinance as yf
+            from datetime import datetime
+            
+            now = datetime.now()
+            is_weekend = now.weekday() >= 5
+            is_market_hours = 9 <= now.hour < 16  # 장 운영 시간 (대략적)
+            
+            # 주말이 아니고 장 시간대인 경우에만 yfinance 호출
+            if not is_weekend and is_market_hours:
+                # yfinance용 티커 변환
+                yf_tickers = []
+                ticker_map = {}
+                
+                for t in tickers:
+                    t_padded = str(t).zfill(6)
+                    yf_t = f"{t_padded}.KS"  # 기본적으로 .KS 사용
+                    yf_tickers.append(yf_t)
+                    ticker_map[yf_t] = t_padded
+                
+                if yf_tickers:
+                    # yfinance 에러 로그 억제
+                    import logging as _logging
+                    yf_logger = _logging.getLogger('yfinance')
+                    original_level = yf_logger.level
+                    yf_logger.setLevel(_logging.CRITICAL)
+                    
+                    try:
+                        # 1분봉 데이터 조회
+                        price_data = yf.download(yf_tickers, period='1d', interval='1m', progress=False, threads=True)
+                        
+                        if not price_data.empty and 'Close' in price_data:
+                            closes = price_data['Close']
+                            
+                            if len(yf_tickers) == 1:
+                                # 단일 티커
+                                if not closes.empty:
+                                    val = closes.iloc[-1]
+                                    if pd.notna(val) and float(val) > 0:
+                                        prices[ticker_map[yf_tickers[0]]] = float(val)
+                            else:
+                                # 멀티 티커
+                                for yf_t in yf_tickers:
+                                    try:
+                                        if yf_t in closes.columns:
+                                            val = closes[yf_t].iloc[-1]
+                                            if pd.notna(val) and float(val) > 0:
+                                                prices[ticker_map[yf_t]] = float(val)
+                                    except:
+                                        pass
+                    finally:
+                        yf_logger.setLevel(original_level)
+                        
+                    # yfinance로 충분히 가져왔으면 바로 반환
+                    if len(prices) == len(tickers):
+                        return jsonify({'prices': prices})
+                        
+        except Exception as yf_err:
+            logger.debug(f"yfinance 실시간 조회 실패 (CSV 폴백): {yf_err}")
+
+        # 2. CSV 폴백 (yfinance 실패 또는 주말/장외)
+        df = load_csv_file('daily_prices.csv')
         
         if not df.empty:
             df['ticker'] = df['ticker'].astype(str).str.zfill(6)
             for t in tickers:
                 ticker_padded = str(t).zfill(6)
+                if ticker_padded in prices:
+                    continue  # 이미 yfinance로 가져온 것은 스킵
+                    
                 stock_df = df[df['ticker'] == ticker_padded]
                 if not stock_df.empty:
                     prices[ticker_padded] = float(stock_df.iloc[-1].get('close', 0))
@@ -697,7 +810,9 @@ def get_kr_realtime_prices():
         else:
             # 데이터가 없으면 0 반환
             for t in tickers:
-                prices[str(t).zfill(6)] = 0
+                tp = str(t).zfill(6)
+                if tp not in prices:
+                    prices[tp] = 0
 
         return jsonify({'prices': prices})
 
@@ -893,7 +1008,7 @@ def run_jongga_v2_screener():
             # AI 분석 실행 (kr_ai_analyzer 사용)
             try:
                 logger.info("[AI Analysis] AI 분석 시작...")
-                from kr_ai_analyzer import KrAiAnalyzer
+                from engine.kr_ai_analyzer import KrAiAnalyzer
                 
                 ai_analyzer = KrAiAnalyzer()
                 
@@ -1907,6 +2022,17 @@ def kr_chatbot():
             message = request.form.get('message', '')
             model_name = request.form.get('model', None)
             session_id = request.form.get('session_id', None)
+            persona = request.form.get('persona', None)
+            
+            # Watchlist handling (JSON string in FormData)
+            watchlist_str = request.form.get('watchlist', None)
+            watchlist = None
+            if watchlist_str:
+                try:
+                    import json
+                    watchlist = json.loads(watchlist_str)
+                except:
+                    pass
             
             if 'file' in request.files:
                 uploaded_files = request.files.getlist('file')
@@ -1928,10 +2054,19 @@ def kr_chatbot():
             message = data.get('message', '')
             model_name = data.get('model', None)
             session_id = data.get('session_id', None)
+            persona = data.get('persona', None)
+            watchlist = data.get('watchlist', None)
         
         bot = get_chatbot()
         # Returns { "response": text, "session_id": id }
-        result = bot.chat(message, model_name=model_name, files=files if files else None, session_id=session_id)
+        result = bot.chat(
+            message, 
+            session_id=session_id, 
+            model=model_name, 
+            files=files if files else None, 
+            watchlist=watchlist,
+            persona=persona
+        )
         
         if isinstance(result, dict):
              return jsonify(result)
@@ -1954,6 +2089,26 @@ def kr_chatbot_models():
         current = bot.current_model_name
         return jsonify({'models': models, 'current': current})
     except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@kr_bp.route('/chatbot/suggestions', methods=['GET'])
+def kr_chatbot_suggestions():
+    """AI 기반 동적 추천 질문 생성"""
+    try:
+        from chatbot import get_chatbot
+        bot = get_chatbot()
+        
+        # 관심종목 파라미터 (comma separated)
+        watchlist_param = request.args.get('watchlist')
+        watchlist = [w.strip() for w in watchlist_param.split(',')] if watchlist_param else None
+        
+        # 페르소나 파라미터
+        persona = request.args.get('persona')
+
+        suggestions = bot.get_daily_suggestions(watchlist=watchlist, persona=persona)
+        return jsonify({'suggestions': suggestions})
+    except Exception as e:
+        logger.error(f"Suggestions API Error: {e}")
         return jsonify({'error': str(e)}), 500
 
 @kr_bp.route('/chatbot/history', methods=['GET', 'DELETE'])
@@ -2009,3 +2164,66 @@ def kr_chatbot_profile():
             
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@kr_bp.route('/config/interval', methods=['GET', 'POST'])
+def handle_config_interval():
+    """매크로 지표 업데이트 주기 설정 (GET/POST)"""
+    # .env 파일 경로 찾기
+    env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), '.env')
+    
+    if request.method == 'POST':
+        try:
+            data = request.get_json() or {}
+            interval = int(data.get('interval', 30))
+            
+            if interval < 1 or interval > 1440:
+                return jsonify({'error': 'Interval must be between 1 and 1440 minutes'}), 400
+                
+            # 1. 스케줄러 업데이트
+            try:
+                from services import scheduler
+                scheduler.update_market_gate_interval(interval)
+            except ImportError:
+                logger.warning("Scheduler module not found, skipping runtime update")
+            except Exception as e:
+                logger.error(f"Scheduler update failed: {e}")
+
+            # 2. 메모리 설정 업데이트
+            from engine.config import app_config
+            app_config.MARKET_GATE_UPDATE_INTERVAL_MINUTES = interval
+            
+            # 3. .env 파일 업데이트 (영구 저장)
+            if os.path.exists(env_path):
+                import re
+                with open(env_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                
+                # 정규식으로 기존 설정 교체 또는 추가
+                pattern = r"^MARKET_GATE_UPDATE_INTERVAL_MINUTES=\d+"
+                new_line = f"MARKET_GATE_UPDATE_INTERVAL_MINUTES={interval}"
+                
+                if re.search(pattern, content, re.MULTILINE):
+                    content = re.sub(pattern, new_line, content, flags=re.MULTILINE)
+                else:
+                    content += f"\n{new_line}"
+                    
+                with open(env_path, 'w', encoding='utf-8') as f:
+                    f.write(content)
+            
+            return jsonify({
+                'status': 'success', 
+                'interval': interval,
+                'message': f'Update interval set to {interval} minutes'
+            })
+            
+        except Exception as e:
+            logger.error(f"Failed to update interval: {e}")
+            return jsonify({'error': str(e)}), 500
+
+    else:  # GET
+        try:
+            from engine.config import app_config
+            return jsonify({'interval': app_config.MARKET_GATE_UPDATE_INTERVAL_MINUTES})
+        except Exception as e:
+             return jsonify({'error': str(e)}), 500

@@ -7,7 +7,11 @@ from .models import *
 from .config import config, app_config
 from .scorer import Scorer
 from .position_sizer import PositionSizer
-from .llm_analyzer import LLMAnalyzer
+try:
+    from .llm_analyzer import LLMAnalyzer
+except ImportError:
+    LLMAnalyzer = None
+    print("Warning: LLMAnalyzer could not be imported (missing dependencies?)")
 from .collectors import KRXCollector, EnhancedNewsCollector
 
 __all__ = [

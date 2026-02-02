@@ -1,13 +1,91 @@
-# Closing Bet V2 (종가베팅 AI 시스템)
+# 🚀 Smart Money Bot: AI 기반 종가 베팅 & VCP 시그널 시스템
 
-**Closing Bet V2**는 한국 주식 시장(KOSPI, KOSDAQ)을 대상으로 **외국인/기관 수급 분석**과 **AI 기반의 기술적 분석(VCP)** 을 결합하여 최적의 종가 진입 시점을 포착하는 인공지능 투자 어드바이저 시스템입니다.
+## 🚀 빠른 시작 (Quick Start)
 
-단순한 보조지표 기반의 추천이 아닌, **Large Language Model (Gemini / GPT)** 을 활용한 **심층 추론 엔진**이 탑재되어 시장의 맥락(Context)을 이해하고 투자 전략을 제안합니다.
+### 1. 환경 설정 및 설치
+```bash
+# 저장소 클론 및 이동
+git clone <repository_url>
+cd closing-bet-v2
+
+# 백엔드 가상환경 설정 및 패키지 설치
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+
+# 프론트엔드 의존성 설치
+cd frontend && npm install && cd ..
+```
+
+### 2. API 키 설정 (.env)
+루트 디렉토리의 `.env` 파일에 API 키를 설정합니다.
+```env
+FRONTEND_PORT=3000
+FLASK_PORT=5001
+GOOGLE_API_KEY=your_gemini_key_here
+OPENAI_API_KEY=your_openai_key_here
+PERPLEXITY_API_KEY=your_perplexity_key_here
+ZAI_API_KEY=your_zai_key_here  # 선택사항
+
+# VCP AI 설정
+VCP_AI_PROVIDERS=gemini,gpt,perplexity
+MARKET_GATE_UPDATE_INTERVAL_MINUTES=30
+```
+
+![내 설정](/assets/10.%20내%20설정.png)
+*사용자 설정 및 API 키 관리 화면*
+
+### 3. 서버 실행 및 중지
+새로 통합된 `restart_all.sh` 스크립트를 사용하여 백엔드와 프론트엔드를 한 번에 관리할 수 있습니다.
+
+- **서버 시작/재시작**:
+  ```bash
+  ./restart_all.sh
+  ```
+  *(기존 프로세스를 자동으로 종료하고 `.env` 설정에 따라 새 포트로 서버를 띄웁니다.)*
+
+- **서버 중지**:
+  새로 추가된 `stop_all.sh` 스크립트를 사용하여 모든 서비스를 안전하게 종료할 수 있습니다.
+  ```bash
+  ./stop_all.sh
+  ```
+  *(수동 종료 시에는 `lsof -ti :5001,3000 | xargs kill -9` 등을 활용하세요.)*
+
+- **로그 확인**:
+  ```bash
+  tail -f logs/backend.log logs/frontend.log
+  ```
+
+---
+
+## 📊 데이터 동기화 및 스케줄러 (Data Sync & Scheduler)
+
+서버가 구동되면 백그라운드에서 다음 작업들이 정해진 시간에 자동으로 수행되거나, 사용자 요청 시 실시간으로 데이터를 갱신합니다.
+
+### 1. 실시간 업데이트 (Real-time)
+페이지 접속 시 또는 브라우저에서 요청 시 즉시 갱신되는 항목입니다.
+- **글로벌 지수**: S&P 500, NASDAQ, KOSPI, KOSDAQ 실시간 지수 (`yfinance`)
+- **원자재 및 자산**: 금(Gold), 은(Silver), 비트코인(BTC), 이더리움(ETH) 시세
+- **Market Gate 점수**: 위 실시간 지표와 현재 환율을 결합하여 **접속 즉시** 동적 계산
+
+![메인 화면](/assets/1.%20스마트머니%20추적.png)
+*스마트머니 추적을 통한 시장 주도주 포착 화면*
+
+### 2. 자동 스케줄 업데이트 (Scheduled Tasks)
+- **실시간 데이터**: 페이지 진입 또는 요청 시 최신 데이터 조회 (글로벌 지수, 원자재, 크립토, Market Gate 실시간 산출)
+- **주기적 동기화 (사용자 설정 가능)**: 매크로 지표(환율, 지수 등) 자동 동기화 (기본 30분, **1분~60분 단위 설정 가능**)
+- **스케줄 분석**: AI 분석(15:20 KST), 일일 전체 분석 및 시그널 확정(15:40 KST)
+- **수동 업데이트**: 우측 상단 'Refresh Data' 버튼으로 즉시 갱신 가능 (스크리너 포함)
+
+![데이터 상태](/assets/9.%20데이터%20상태.png)
+*실시간 데이터 동기화 및 마켓 게이트 상태 확인*
+
+---
 
 ## 🎯 핵심 가치 제안
 
 - **Rule-based Screening + AI Reasoning**: 엄격한 기술적 필터링과 AI의 맥락 이해력을 결합하여 신호 품질을 극대화
-- **Dual AI Cross-Validation**: 두 개의 다른 LLM 모델을 병렬로 실행하여 분석 신뢰도 검증
+- **Multi-Model AI Cross-Validation**: 세 가지 모델(Gemini, GPT, Perplexity)을 조화롭게 운용하여 분석 신뢰도 극대화
 - **Market-First Approach**: 개별 종목 분석 전에 시장 상태를 먼저 판단하여 하락장 리스크 사전 차단
 - **Real-time Multi-Channel Notification**: Telegram, Discord, Slack, Email로 분석 결과를 즉시 전달
 
@@ -17,12 +95,12 @@
 - 환율, 수급, 기술적 지표가 위험 수준일 경우, 아무리 좋은 종목이 포착되어도 매수를 **원천 차단(Gate Closed)**하여 계좌를 보호합니다.        
 
 ### 2. Rule-based Screening + AI Reasoning (하이브리드 분석)
-- **1차 필터(Rule)**: 수급(외인/기관), 거래대금, 변동성 등 정량적 데이터로 2,000개 종목을 50개로 압축합니다.
+- **1차 필터(Rule)**: **거래대금 500억 이상**, **전일 대비 거래량 200% 이상**의 엄격한 기준으로 종목을 압축합니다.
 - **2차 필터(AI)**: 선별된 종목의 뉴스와 재료를 AI가 정성적으로 분석하여 "가짜 반등"과 "진짜 호재"를 구분합니다.  
 
-### 3. Dual AI Cross-Validation (이중 검증)
-- **Gemini 2.0 Flash**: 긴 문맥(Context) 이해와 심층 추론을 담당하여 상세한 투자 리포트를 작성합니다.
-- **GPT-4o**: Gemini의 분석 결과를 제3자 관점에서 검증(Critic)하여 편향(Bias)을 제거합니다.
+### 3. Multi-Model AI Cross-Validation (이중 검증)
+- **Gemini**: 긴 문맥(Context) 이해와 심층 추론을 담당하여 상세한 투자 리포트를 작성합니다.
+- **GPT/Perplexity**: Gemini의 분석 결과를 제3자 관점에서 검증(Critic)하여 편향(Bias)을 제거합니다.
 
 ---
 
@@ -52,8 +130,8 @@ graph TD
         K --> L[LLM Analyzer]
         E --> M[News Sentiment]
         L & M --> N{VCP Multi-AI Analyzer}
-        N -->|ThreadPool| O[Gemini 2.0 Flash]
-        N -->|ThreadPool| P[GPT-4o]
+        N -->|ThreadPool| O[Gemini]
+        N -->|ThreadPool| P[GPT/Perplexity]
         
         O -->|Investment Hypothesis| Q[Consensus Engine]
         P -->|Cross Check| Q
@@ -79,20 +157,21 @@ graph TD
 
 **왜 이 아키텍처를 선택했는가?**
 
-| 설계 원칙                   | 적용 방식                                                  | 이유                                            |
-| --------------------------- | ---------------------------------------------------------- | ----------------------------------------------- |
-| **Dual AI Verification**    | Gemini 2.0 Flash와 GPT-4o를 병렬로 실행하여 결과 교차 검증 | 단일 모델의 편향성(bias) 완화, 신호 신뢰도 상승 |
-| **Async Batch Processing**  | `asyncio`와 `Semaphore`로 동시에 5~10개 종목 뉴스 분석     | API 호출 시간 최적화, Rate Limit 방지           |
-| **Market Gate Pattern**     | 개별 종목 분석 전 시장 전체 상태 먼저 점검                 | 하락장에서의 무분별한 매수 방지, 계좌 보호      |
-| **Persona-Based Prompting** | 일관된 투자 철학(스마트머니봇)을 시스템 프롬프트에 탑재    | AI 응답의 편차 최소화, 신뢰할 수 있는 조언 생성 |
+| 설계 원칙                       | 적용 방식                                                | 이유                                            |
+| ------------------------------- | -------------------------------------------------------- | ----------------------------------------------- |
+| **Multi-Model AI Verification** | Gemini와 GPT/Perplexity를 병렬로 실행하여 결과 교차 검증 | 단일 모델의 편향성(bias) 완화, 신호 신뢰도 상승 |
+| **Async Batch Processing**      | `asyncio`와 `Semaphore`로 동시에 5~10개 종목 뉴스 분석   | API 호출 시간 최적화, Rate Limit 방지           |
+| **Market Gate Pattern**         | 개별 종목 분석 전 시장 전체 상태 먼저 점검               | 하락장에서의 무분별한 매수 방지, 계좌 보호      |
+| **Persona-Based Prompting**     | 일관된 투자 철학(스마트머니봇)을 시스템 프롬프트에 탑재  | AI 응답의 편차 최소화, 신뢰할 수 있는 조언 생성 |
 
 ### 기술 스택
 
 #### Backend (Python)
 - **Core Engine**: Python 3.10+, Pandas, Numpy (Vectorized Calculation for 2000+ stocks)
 - **AI Engine**:
-  - Google Gemini 2.0 Flash (긴 컨텍스트 윈도우, 심층 추론)
-  - OpenAI GPT-4o via Z.ai (빠른 응답, 크로스 밸리데이션)
+  - Google Gemini (긴 컨텍스트 윈도우, 심층 추론)
+  - OpenAI GPT via Z.ai (빠른 응답, 크로스 밸리데이션)
+  - Perplexity Sonar (실시간 웹 검색, 최신 뉴스/정보 반영)
   - LangChain-style Prompt Composition (Chain of Thought, Intent Injection)
 - **Web Framework**: Flask (Blueprint-based modular routing)
 - **Task Scheduling**: APSchedule + Threading (15:20, 15:40 KST)
@@ -102,8 +181,23 @@ graph TD
 - **UI Components**: React with Tailwind CSS
 - **Real-time Updates**: WebSocket connection for live signal updates
 
-#### Data & Storage
-- **Market Data**: pykrx, finance-datareader, yfinance
+#### Data & Storage (데이터 인프라)
+본 프로젝트는 외부 API 의존성을 최소화하고 데이터 신뢰성을 보장하기 위해 검증된 오픈소스 라이브러리를 활용합니다.
+
+**1. 🇰🇷 한국 시장 데이터**
+- **Library**: `pykrx` (KRX 정보데이터시스템 Wrapper)
+- **Coverage**:
+  - KOSPI / KOSDAQ 지수 및 구성 종목
+  - 섹터 ETF (반도체, 2차전지 등) 시제
+  - 투자자별(외국인/기관) 수급 데이터
+
+**2. 🌎 글로벌 데이터**
+- **Library**: `yfinance` (Yahoo Finance API Wrapper)
+- **Coverage**:
+  - 미국 지수 (S&P 500, NASDAQ)
+  - 환율 (USD/KRW)
+  - 원자재 선물 (Gold, Silver)
+  - 암호화폐 (BTC, ETH, XRP)
 - **News Sources**: Naver Finance (Crawling), Daum News, Search APIs
 - **Storage**: CSV/JSON files (flat structure for simplicity)
 - **Logging**: Python logging with rotation (logs/app.log)
@@ -122,21 +216,22 @@ graph TD
 
 이 시스템의 백엔드는 단순한 API 호출이 아닌, **고성능 동시성 제어(Concurrency Control)**와 **프롬프트 엔지니어링**의 집약체입니다.
 
-### 1. Dual AI Engine Architecture
+### 1. Multi-Model AI Engine Architecture
 
-서로 다른 특성을 가진 두 모델을 **하이브리드로 운용**하여 비용 효율성과 분석 깊이를 동시에 달성했습니다.
+서로 다른 특성을 가진 세 가지 모델을 **하이브리드로 운용**하여 비용 효율성, 최신성, 분석 깊이를 동시에 달성했습니다.
 
-| 모델                 | 역할                           | 사용 시나리오                                                 | 장점                                                         |
-| -------------------- | ------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Gemini 2.0 Flash** | **Analysis Agent** (심층 추론) | 복잡한 뉴스 분석, 긴 컨텍스트 윈도우 필요, 다차원 데이터 통합 | 긴 컨텍스트(1M+ tokens), 한-영문 혼용 처리, 복잡한 논리 사고 |
-| **Z.ai / GPT-4o**    | **Speed Agent** (빠른 검증)    | 챗봇 대화, 단순 뉴스 감성 분석, 배치 처리                     | 빠른 응답 시간, OpenAI 호환성, 비용 효율적                   |
+| 모델           | 역할                           | 사용 시나리오                                                 | 장점                                                              |
+| -------------- | ------------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **Gemini**     | **Analysis Agent** (심층 추론) | 복잡한 뉴스 분석, 긴 컨텍스트 윈도우 필요, 다차원 데이터 통합 | 긴 컨텍스트(1M+ tokens), 한-영문 혼용 처리, 복잡한 논리 사고      |
+| **Perplexity** | **Search Agent** (실시간 정보) | 최신 뉴스 검색, 팩트 체크, 실시간 시장 이슈 파악              | **실시간 웹 검색(Web Search)**, 최신 정보 반영, 출처(Source) 명시 |
+| **Z.ai / GPT** | **Speed Agent** (빠른 검증)    | 챗봇 대화, 단순 뉴스 감성 분석, 크로스 밸리데이션             | 빠른 응답 시간, OpenAI 호환성, 비용 효율적                        |
 
 #### 교차 검증(Cross-Validation) 로직
 
 ```mermaid
 graph LR
     A[Input Data] --> B[Gemini Analysis]
-    A --> C[GPT Analysis]
+    A --> C[GPT/Perplexity Analysis]
     B --> D{Result Agreement?}
     C --> D
     D -->|Yes| E[Average Confidence]
@@ -156,7 +251,7 @@ Python의 `asyncio`와 `ThreadPoolExecutor`를 결합하여, 동기식(Blocking)
 *   **구현 파일**: `engine/vcp_ai_analyzer.py`
 *   **작동 방식**:
     1.  `VCPMultiAIAnalyzer`가 분석 요청을 수신합니다.
-    2.  **Gemini**와 **GPT-4o** 분석 작업을 각각의 스레드 풀로 위임(`loop.run_in_executor`)합니다.
+    2.  **Gemini**와 **GPT/Perplexity** 분석 작업을 각각의 스레드 풀로 위임(`loop.run_in_executor`)합니다.
     3.  두 모델이 동시에 추론을 수행하며, 가장 먼저 도착하거나 타임아웃 내에 도착한 응답을 수집합니다.
     4.  **Consensus Logic**: 두 모델의 의견이 일치(Agree)하면 신뢰도 점수를 상향하고, 불일치(Disagree)하면 더 보수적인 의견을 채택합니다.
 
@@ -164,7 +259,7 @@ Python의 `asyncio`와 `ThreadPoolExecutor`를 결합하여, 동기식(Blocking)
 
 ### 2. Prompt Engineering & Persona
 
-단순한 챗봇이 아닌, **"스마트머니봇(Black Knight)"**이라는 구체적인 페르소나를 부여하여 일관된 투자 철학을 유지합니다.
+단순한 챗봇이 아닌, **"스마트머니봇(Black Knight)"** 페르소나를 통해 일관된 투자 철학을 유지하며, **매일 변하는 시장 상황에 맞춰 AI가 먼저 질문을 제안하는 '동적 추천 질문(Dynamic Suggestions)'** 기능을 제공합니다.
 
 *   **페르소나 정의 (`chatbot/prompts.py`)**:
     > "너는 수급과 리스크 관리를 최우선으로 하는 냉철한 펀드매니저다. 외국인/기관의 수급이 없는 상승은 '가짜'로 간주하며, 손절가(-5%)를 생명처럼 지킨다."
@@ -507,7 +602,7 @@ INVESTMENT_HYPOTHESIS = """
 | **(70점)**    | **RSI**    | RSI 14일 기준 50~70 구간 (강세) | **25점** | 과매수/과매도 회피                |
 |               | **MACD**   | MACD > Signal (골든크로스)      | **10점** | 모멘텀 확인                       |
 |               | **Volume** | 거래량 > 20일 평균거래량        | **10점** | 거래 활성화                       |
-| **Macro**     | **환율**   | USD/KRW (안전 < 1350원)         | **15점** | **위험(1400원↑) 시 -20점 페널티** |
+| **Macro**     | **환율**   | USD/KRW (안전 < 1400원)         | **15점** | **위험(1450원↑) 시 -20점 페널티** |
 | **(30점)**    | **수급**   | 외국인 선물 순매수 > 0          | **15점** | 메이저 자금 이탈 확인             |
 
 *   **Gate Closed 트리거**: 총점이 60점 미만이거나, **환율이 DANGER 레벨(1450원 이상)**인 경우 즉시 매매가 중단됩니다.
@@ -516,7 +611,7 @@ INVESTMENT_HYPOTHESIS = """
 
 | 카테고리      | 지표               | 임계값           | 점수 배점 |
 | ------------- | ------------------ | ---------------- | --------- |
-| **Macro**     | USD/KRW 환율       | 1350원 (DANGER)  | 30점      |
+| **Macro**     | USD/KRW 환율       | 1450원 (DANGER)  | 30점      |
 |               | KODEX 200 지수     | 정배열 여부      | 20점      |
 | **Technical** | RSI (KODEX 200)    | 50기준 초과/미달 | 20점      |
 |               | MACD Signal        | 골든크로스       | 10점      |
@@ -532,8 +627,8 @@ def evaluate_market_gate():
     score = 0
 
     # 1. 환율 점검 (DANGER 시 무조건 CLOSED)
-    if usd_krw >= 1350:
-        return MarketStatus.GATE_CLOSED, "환율 1350원 초과: DANGER"
+    if usd_krw >= 1450:
+        return MarketStatus.GATE_CLOSED, "환율 1450원 초과: DANGER"
 
     # 2. KODEX 200 정배열
     if kodex_200_ma5 > kodex_200_ma20:
@@ -615,7 +710,7 @@ AI 통합 순서:
    - 뉴스 호재/악재 판단
    - 투자 포인트와 리스크 요인 식별
    - 종합 의견(매수/매도/관망) 생성
-4. GPT 분석 (크로스 밸리데이션):
+4. GPT/Perplexity 분석 (크로스 밸리데이션):
    - Gemini와 동일한 결론인지 확인
    - 기술적 지표 기반 보완 의견 제시
 5. 결과 통합:
@@ -643,22 +738,28 @@ AI 통합 순서:
     "final_recommendation": {
         "action": "BUY",
         "confidence": 85,
-        "reason": "Gemini: AI 반도체 호조세 / GPT: 기술적 매매"
+        "reason": "Gemini: AI 반도체 호조세 / GPT/Perplexity: 기술적 매매"
     }
 }
 ```
 
 ---
 
-### 3. VCP Signals (변동성 축소 패턴)
+**3. VCP Signals (변동성 축소 패턴)**
+
+![VCP 시그널](/assets/2.%20VCP%20시그널.png)
+*VCP 패턴이 포착된 종목 리스트 및 요약 정보*
 
 마크 미너비니(Mark Minervini)의 **VCP (Volatility Contraction Pattern)** 전략을 한국 시장에 맞게 튜닝했습니다. VCP는 "가격이 상승하면서 변동성이 줄어드는 구간"으로, 이는 대형주나 기관 매집 구간에서 자주 관찰됩니다.
+
+![VCP 상세](/assets/3.%20VCP%20시그널%20종목상세.png)
+*개별 종목의 VCP 패턴 분석 및 AI 투자 의견 상세*
 
 마크 미너비니의 VCP 이론을 파이썬 알고리즘으로 구현했습니다.
 
 *   **수집 알고리즘 (`engine/screener.py`)**:
-    *   **변동성 축소(Volatility Contraction)**: 최근 30일의 변동폭(ATR)이 이전 구간 대비 70% 이하로 감소해야 함.
-    *   **거래량 말라감(Volume Dry-up)**: 수축 구간에서 거래량이 평균 대비 50% 수준으로 급감.
+    *   **거래대금(Liquidity)**: 최소 500억 원 이상.
+    *   **거래량 폭발(Volume Breakout)**: 전일 대비 거래량 200% (2배) 이상 급증 필수.
     *   **Pivot Point**: 최근 저점을 높이며 5일 이평선 위에 안착.
 
 #### 3.1 VCP 정의와 이론
@@ -712,17 +813,68 @@ vcp_conditions = {
 - **VCP 점수 85점 이상**: A급 (Strong VCP)
 - **VCP 점수 70~84점**: B급 (Moderate VCP)
 - **VCP 점수 60~69점**: C급 (Weak VCP)
+- **VCP 점수 60점 미만**: D급 (미달 - 수집/표시 제외)
 
-#### 3.3 AI VCP 분석 (Multi-AI Validation)
+#### 3.3 VCP Signals 주요 기능 (New)
+
+최신 업데이트된 VCP Signals 시스템은 단순한 패턴 매칭을 넘어 실시간 데이터와 AI 분석을 통합하여 제공합니다.
+
+**A. 실시간 가격 추적 (Real-time Tracking)**
+- **평일 장중 (09:00~15:30)**: `yfinance` API를 통해 **1분 단위** 실시간 시세(Entry, Current, Return)를 추적합니다.
+- **장외/주말**: 마지막 종가(`daily_prices.csv`)를 기준으로 폴백(Fallback) 처리하여 언제든 데이터 조회 가능.
+- **Entry Price 대비 수익률**: 진입가 대비 현재 수익률을 실시간으로 계산하여 표시합니다.
+
+** B. AI 심층 분석 및 뉴스 연동 (AI & News)**
+- **Multi-Model Analysis**: Gemini(심층 추론), Perplexity(실시간 정보), GPT(검증) 3가지 모델이 종목을 다각도로 분석합니다.
+- **뉴스 자동 수집**: `EnhancedNewsCollector`가 각 시그널 발생 종목의 최신 뉴스를 자동으로 수집하여 AI에게 제공합니다.
+- **AI 추천 배지**: AI의 분석 결과(매수/관망/매도)를 직관적인 배지로 시각화하여 제공합니다.
+
+**C. 필터링 및 품질 관리 (Quality Control)**
+- **Score 60+ 필터**: VCP 점수 60점 미만의 낮은 품질 시그널은 수집 및 표시 단계에서 **자동으로 제외**됩니다.
+- **VCP 범위 시각화**: 차트상에 전반부(최근 30일 고점)와 후반부(최근 10일 저점) 범위를 시각적으로 표시하여 패턴의 유효성을 직관적으로 판단할 수 있습니다.
+    
+**D. 종가베팅 등급 기준 (Closing Bet Grade Criteria)**
+
+![종가 베팅](/assets/4.%20종가%20베팅.png)
+*장 마감 직전 포착된 종가 베팅 후보 종목 리스트*
+
+모든 종목은 **거래대금 500억 이상** 및 **전일 대비 거래량 200%(2배) 이상** 조건을 만족해야 합니다.
+
+![종가베팅 등급기준](/assets/6.%20종가%20베팅%20등급%20산정%20기준.png)
+*시스템에 적용된 5단계(S/A/B/C/D) 등급 산정 세부 기준*
+    
+| 등급  | 명칭       | 거래대금         | 거래량 급증 | 종합 점수     | 등락률       | 특징                                 |
+| :---- | :--------- | :--------------- | :---------- | :------------ | :----------- | :----------------------------------- |
+| **S** | **Super**  | **1조원 이상**   | **500%↑**   | **10점 이상** | **10% 이상** | 초대형 수급 폭발, 시장 주도주        |
+| **A** | **Prime**  | **5,000억 이상** | **300%↑**   | **8점 이상**  | **5% 이상**  | 대형 우량주, 안정적 상승             |
+| **B** | **Leader** | **1,000억 이상** | **200%↑**   | **6점 이상**  | **4% 이상**  | 중형 주도주, 테마 대장주             |
+| **C** | **Small**  | **500억 이상**   | **300%↑**   | **8점 이상**  | **5% 이상**  | 강소 주도주, 알짜배기                |
+| **D** | **Watch**  | **500억 이상**   | **200%↑**   | **6점 이상**  | **4% 이상**  | 소형주 거래량 폭발, 변동성 확대 확인 |
+    
+**E. 종합 점수 산정 기준 (Scoring Logic - Max 12점)**
+    
+등급 산정에 사용되는 '종합 점수'는 다음 6가지 항목의 합산입니다.
+    
+| 항목              | 배점    | 상세 기준                                                    |
+| :---------------- | :------ | :----------------------------------------------------------- |
+| **수급 (Supply)** | **2점** | **외국인 5일 순매수 > 0 (+1)**, **기관 5일 순매수 > 0 (+1)** |
+| **거래대금**      | 3점     | 1조 이상(3점), 5천억 이상(2점), 1천억 이상(1점)              |
+| **뉴스/재료**     | 3점     | AI 뉴스 호재 분석 점수 (0~3점)                               |
+| **차트 패턴**     | 2점     | 52주 신고가 돌파 (+1), 이평선 정배열 (+1)                    |
+| **캔들 형태**     | 1점     | 장대양봉 (몸통이 윗꼬리보다 길고 상승폭 큼)                  |
+| **타이밍**        | 1점     | 밴드 수축 등 변동성 축소(VCP) 구간 확인                      |
+
+#### 3.4 AI VCP 분석 (Multi-AI Validation)
 
 ```python
 # engine/vcp_ai_analyzer.py - analyze_stock()
 async def analyze_stock(stock_name: str, stock_data: Dict):
-    # 1. Gemini 분석 (심층 추론)
+    # 1. Gemini 분석 (심층 추론 + 뉴스 분석)
     gemini_result = await _analyze_with_gemini(stock_name, stock_data)
 
-    # 2. GPT 분석 (크로스 밸리데이션)
+    # 2. GPT/Perplexity 분석 (크로스 밸리데이션)
     gpt_result = await _analyze_with_gpt(stock_name, stock_data)
+
 
     # 3. 결과 통합
     return {
@@ -762,11 +914,7 @@ VCP 패턴과 수급 상황을 종합 분석하세요.
 
 ---
 
-### 4. 종가 베팅 (Jongga V2) - 핵심 알고리즘
-
-장 마감 직전(15:20)에 진입하여 익일 시초가나 오전에 매도하는 **단기 스윙 트레이딩** 전략입니다.
-
-장 마감 동시호가(15:20~15:30)에 승부를 보는 핵심 전략입니다.
+장 마감 직전(15:20) 동시호가에 진입하여 익일 시초가나 오전에 매도하는 **단기 스윙 트레이딩** 전략입니다.
 
 *   **등급 시스템 (AI Scoring)**:
     *   **S등급 (90점+)**: "강력 매수" - 확실한 뉴스 호재(Score 3) + 외인/기관 양매수(Double Buy).
@@ -870,6 +1018,9 @@ supply_filters = {
 - **기술적 패턴 (0~2점)**: 모멘텀, 거래량 패턴
 - **최대 점수**: 8점 (S급 기준)
 
+![종가베팅 상세](/assets/5.%20종가%20베팅%20상세%20분석%20보기.png)
+*AI가 분석한 종가 베팅 종목의 뉴스 재료 및 투자 가설 상세 리포트*
+
 #### 4.4 왜 AI 필터링이 필요한가?
 
 **사례 A (AI 없음):**
@@ -937,6 +1088,9 @@ graph TD
     I --> M[Email]
 ```
 
+![알림 채널](/assets/11.%20스마트%20머니%20봇.png)
+*스마트 머니 봇의 다양한 알림 인터페이스*
+
 **스케줄링 잡(Scheduled Jobs):**
 
 | 시간 (KST)     | 작업(Job)                      | 세부 내용                                                                     |
@@ -975,6 +1129,11 @@ python services/scheduler.py test
 | **Discord**  | Webhook (Rich Embeds)   | 포맷 자유도 높음, 커뮤니티   | 투자 그룹 공유        |
 | **Slack**    | Webhook (Markdown)      | 기업 환경 연동, 워크스페이스 | 업무용 투자 리포트    |
 | **Email**    | SMTP (HTML)             | 공식 기록 보존, 대량 전송    | 일일/주간 요약 정산   |
+
+![Telegram 알림](/assets/14.%20종가베팅%20Telegram.png)
+![Discord 알림](/assets/15.%20종가베팅%20Discord.png)
+![Email 알림](/assets/16.%20종가베팅%20email.png)
+*텔레그램, 디스코드, 이메일을 통한 실시간 시그널 전송 예시*
 
 #### 7.2 환경 설정 (.env)
 
@@ -1053,7 +1212,7 @@ EMAIL_RECIPIENTS=user1@email.com,user2@email.com
 📊 Market Gate: [OPEN] - 68점 (매수 허용)
 
 [지표 현황]
-• USD/KRW: 1,348원 (⚠️ 1350원 초과)
+• USD/KRW: 1,348원 (⚠️ 1400원 초과 시 주의)
 • KODEX 200: 정배열 (5일 > 20일)
 • RSI: 58 (과매수 영역)
 • 외국인 선물: 순매수 +2000계약
@@ -1119,7 +1278,7 @@ graph TD
     B --> C{Query Type?}
     C -->|Market| D[System Prompt + Market Data]
     C -->|Stock Analysis| E[Stock Data + News]
-    D --> F[Gemini 2.0 Flash]
+    D --> F[Gemini]
     E --> F
     F --> G[LLM Response]
     G --> H[Context Management]
@@ -1188,6 +1347,10 @@ def build_system_prompt(market_data: Dict, user_memory: List) -> str:
 #### 8.3 대화 기능 (Conversation Features)
 
 **A. 시장 질문 (Market Query)**
+
+![AI 챗봇 멀티모달](/assets/7.%20AI%20상담%20챗봇%20멀티%20모달%20채팅.png)
+*텍스트와 이미지를 동시에 분석하는 멀티모달 AI 채팅 인터페이스*
+
 ```
 User: "오늘 시장 어때?"
 Bot: """
@@ -1196,7 +1359,7 @@ Bot: """
 [지표 현황]
 • KOSPI: 2,640점 (-0.5%)
 • KOSDAQ: 870점 (+0.8%)
-• USD/KRW: 1,348원 (⚠️ 1350원 초과)
+• USD/KRW: 1,348원 (⚠️ 1400원 초과 시 주의)
 
 [주도 테마]
 오늘은 'AI 반도체'와 '2차전지' 섹터가 강세입니다.
@@ -1209,9 +1372,16 @@ Market Gate가 [CLOSED] 상태입니다.
 """
 ```
 
+![AI 챗봇 시장분석](/assets/12.%20스마트%20머니%20봇%20채팅.png)
+*현재 시장 지표와 테마를 종합한 AI 시장 브리핑*
+
 **B. 종목 분석 (Stock Analysis)**
+
+![AI 챗봇 종목분석](/assets/8.%20AI%20상담%20챗봇%20설정된%20관심종목%20수집%20데이터%20기반%20답변.png)
+*사용자의 관심 종목 데이터와 실시간 뉴스를 결합한 정밀 분석 답변*
+
 ```
-User: "삼성전자 어떠?"
+User: "삼성전자 어때?"
 Bot: """
 [삼성전자 005930 분석]
 
@@ -1239,7 +1409,7 @@ Bot: """
 3. 기술적으로 VCP 패턴 완성 구간에 진입했습니다.
 
 [리스크 요인]
-• 환율 1350원 초과로 인한 수출주 악재 우려
+• 환율 1400원 초과로 인한 수출주 악재 우려
 • 단기 급등 후 차익 실현 매물 출회 가능성
 
 [투자 전략]
@@ -1250,6 +1420,9 @@ Bot: """
 """
 ```
 
+![AI 챗봇 답변](/assets/13.%20스마트%20머니%20봇%20답변.png)
+*수급, 기술적 지표, 뉴스를 종합하여 도출된 최종 투자 전략*
+
 **C. 포트폴리오 관리 (Portfolio Management)**
 ```python
 # 사용자 기억 저장 (Memory)
@@ -1258,7 +1431,7 @@ user_memory = {
     'watchlist': ['삼성전자', '셀트리온', '카카오'],
     'last_query_time': '2026-02-01 15:30',
     'conversation_history': [
-        {'role': 'user', 'content': '삼성전자 어떠?'},
+        {'role': 'user', 'content': '삼성전자 어때?'},
         {'role': 'assistant', 'content': '...'}
     ]
 }
@@ -1329,7 +1502,7 @@ Response 200 OK:
     2. SK하이닉스 (150,000원) - 2차전지 수혜
 
     [투자 제안]
-    환율 1350원 초과 리스크로 분할 매수를 권장합니다.
+    환율 1400원 초과 리스크로 분할 매수를 권장합니다.
     각 종목 -3% 손절가 준수가 필수적입니다.
     """
 }
@@ -1347,373 +1520,6 @@ Response 200 OK:
 - **장점**: AI가 최신 데이터를 바탕으로 개인화된 답변 생성
 - **결과**: 사용자 참여도 상승, 빠른 의사결정 지원
 
----
-
-## 🚀 사용 가이드
-
-### 설치 및 실행
-
-#### 1. 환경 설정 (Prerequisites)
-- Python 3.10 이상
-- Node.js 18 이상 (대시보드용)
-- Google Gemini API Key (필수)
-- OpenAI API Key (선택 - 크로스 검증용)
-
-#### 2. 설치 (Installation)
-
-```bash
-# Repository Clone
-git clone https://github.com/your-repo/closing-bet-v2.git
-cd closing-bet-v2
-
-# Backend Setup
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-#### 3. API 키 설정 (.env)
-루트 디렉토리에 `.env` 파일을 생성하고 키를 입력하세요.
-
-```env
-# Flask
-FLASK_DEBUG=false
-FLASK_PORT=5001
-FLASK_HOST=0.0.0.0
-LOG_LEVEL=INFO
-
-# AI 모델
-GOOGLE_API_KEY=your_gemini_key_here
-OPENAI_API_KEY=your_openai_key_here  # Z.ai 호환
-GEMINI_MODEL=gemini-2.0-flash-exp
-OPENAI_MODEL=gpt-4o
-
-# LLM 제공자 선택 (gemini 또는 zai)
-LLM_PROVIDER=gemini
-
-# 알림 서비스
-NOTIFICATION_ENABLED=true
-NOTIFICATION_CHANNELS=telegram,discord,slack,email
-TELEGRAM_BOT_TOKEN=...
-TELEGRAM_CHAT_ID=...
-DISCORD_WEBHOOK_URL=...
-SLACK_WEBHOOK_URL=...
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your_email@gmail.com
-SMTP_PASSWORD=your_app_password
-EMAIL_RECIPIENTS=user1@email.com,user2@email.com
-```
-
-#### 3. 메인 프로그램 실행
-
-**대화형 메뉴 (run.py):**
-
-```bash
-python run.py
-```
-
-**메뉴 옵션:**
-
-| 번호  | 기능                | 설명                              |
-| ----- | ------------------- | --------------------------------- |
-| **1** | 수급 스크리닝       | 외국인/기관 수급 골든크로스 포착  |
-| **2** | VCP 시그널 생성     | 변동성 축소 패턴 기반 신호 생성   |
-| **3** | 종가베팅 V2 (핵심)  | 장 마감 직전 AI 분석 및 신호 생성 |
-| **4** | AI 분석 (종목 지정) | 특정 종목의 AI 분석 요청          |
-| **5** | 스케줄러 시작       | 백그라운드 자동화 잡 실행         |
-| **6** | 서버 실행           | Flask API 서버 (포트 5001)        |
-
-**실제 실행 예시:**
-
-```bash
-# 종가베팅 V2 실행 (15:20 장중 분석)
-python run.py
-→ 메뉴에서 "3" 선택
-
-# 스케줄러 시작 (자동화)
-python run.py
-→ 메뉴에서 "5" 선택
-# → 백그라운드에서 15:20, 15:40 작업 자동 실행
-```
-
-#### 4. 데이터 전체 업데이트 (수동)
-
-```bash
-# 장 마감 후 데이터 업데이트
-python scripts/run_full_update.py
-```
-
-**실행 내용:**
-1. 일별 시세 데이터 수집 (pykrx)
-2. 기관/외국인 수급 데이터 수집
-3. 뉴스 크롤링 (네이버 + 다음)
-4. VCP 시그널 재계산
-5. 종가베팅 후보군 생성
-
----
-
-### 대시보드 (Frontend)
-
-Next.js 기반의 웹 대시보드를 통해 시각화된 데이터를 확인할 수 있습니다.
-
-#### 설치 및 실행
-
-```bash
-cd frontend
-
-# 의존성 설치
-npm install
-
-# 개발 서버 시작
-npm run dev
-# → http://localhost:3000 접속
-
-# 프로덕션 빌드
-npm run build
-npm run start
-```
-
-#### 대시보드 기능
-
-| 기능              | 설명                                      | 경로            |
-| ----------------- | ----------------------------------------- | --------------- |
-| **시장 상황**     | KOSPI/KOSDAQ 지수, 환율, Market Gate 상태 | `/`             |
-| **시그널 리스트** | 종가베팅, VCP 신호 목록 (필터링 가능)     | `/signals`      |
-| **종목 상세**     | 개별 종목의 수급, 뉴스, AI 분석           | `/stock/[code]` |
-| **AI 챗봇**       | 실시간 투자 어드바이저 질문               | `/chat`         |
-| **데이터 상태**   | 최신 업데이트 날짜, 데이터 건수           | `/status`       |
-
----
-
-### API 엔드포인트 (Flask)
-
-Flask 서버는 다음 API를 제공합니다:
-
-| 메서드   | 경로                     | 설명                                   |
-| -------- | ------------------------ | -------------------------------------- |
-| **GET**  | `/api/market-status`     | 시장 상황 (KOSPI, 환율, Market Gate)   |
-| **GET**  | `/api/signals`           | 모든 신호 목록 (최신순)                |
-| **GET**  | `/api/signals/jongga-v2` | 종가베팅 V2 신호만                     |
-| **GET**  | `/api/signals/vcp`       | VCP 신호만                             |
-| **GET**  | `/api/stock/<ticker>`    | 특정 종목 상세 분석                    |
-| **GET**  | `/api/market-summary`    | AI 생성 시장 요약                      |
-| **POST** | `/api/chat`              | 챗봇 대화 (요청: `{message, user_id}`) |
-
-**API 사용 예시:**
-
-```bash
-# 시장 상황 조회
-curl http://localhost:5001/api/market-status
-
-# 종가베팅 신호 조회
-curl http://localhost:5001/api/signals/jongga-v2
-
-# 챗봇 질문
-curl -X POST http://localhost:5001/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"message": "오늘 시장 어때?", "user_id": "user123"}'
-```
-
----
-
-## 📁 프로젝트 구조 (Directory Structure)
-
-```
-closing-bet-v2/
-├── engine/                      # 핵심 분석 엔진
-│   ├── llm_analyzer.py        # Gemini/Z.ai LLM 추상화
-│   ├── kr_ai_analyzer.py     # 한국 시장 AI 분석 (멀티 모델)
-│   ├── vcp_ai_analyzer.py     # VCP 패턴 AI 검증
-│   ├── screener.py           # 기본 스크리너 로직
-│   ├── market_gate.py        # 시장 신호등 로직
-│   ├── models.py            # 데이터 모델 (StockData, Signal)
-│   ├── generator.py          # 신호 생성 (Screener + AI 필터링)
-│   └── config.py            # 환경 설정 (BacktestConfig, ScreenerConfig)
-│
-├── chatbot/                     # AI 챗봇 모듈
-│   ├── core.py              # 챗봇 메인 로직
-│   ├── prompts.py           # 시스템 프롬프트 & 페르소나
-│   └── memory.py           # 사용자 대화 기억
-│
-├── services/                    # 백그라운드 서비스
-│   ├── scheduler.py         # 스케줄러 (15:20, 15:40 작업)
-│   └── notifier.py         # 다중 채널 알림 (Telegram/Discord/Slack/Email)
-│
-├── scripts/                     # 유틸리티 스크립트
-│   ├── run_full_update.py   # 전체 데이터 업데이트
-│   ├── init_data.py        # 참조 데이터 초기화
-│   └── jongga_v2_generator.py  # 종가베팅 V2 생성기
-│
-├── tests/                       # 테스트 스위트
-│   ├── test_vcp.py         # VCP 알고리즘 테스트
-│   ├── test_screener.py    # 스크리너 테스트
-│   └── test_chatbot.py     # 챗봇 테스트
-│
-├── frontend/                     # Next.js 프론트엔드
-│   ├── src/
-│   │   ├── app/          # Next.js App Router
-│   │   ├── components/    # React 컴포넌트
-│   │   └── lib/          # 유틸리티
-│   ├── public/            # 정적 파일
-│   └── package.json
-│
-├── data/                        # 데이터 저장소 (CSV/JSON)
-│   ├── prices/            # 일별 시세
-│   ├── supply/            # 수급 데이터
-│   ├── news/              # 뉴스 데이터
-│   ├── signals/           # 생성된 신호
-│   └── market/            # 시장 지표
-│
-├── logs/                        # 애플리케이션 로그
-│   └── app.log
-│
-├── flask_app.py                # Flask 메인 엔트리 (Blueprint 기반)
-├── run.py                      # 대화형 CLI 메뉴
-├── config.py                   # 프로젝트 설정
-├── requirements.txt            # Python 의존성
-├── .env                        # 환경 변수 (Git에 포함 안 됨)
-└── README.md                   # 이 문서
-```
-
----
-
-## 💡 개발 철학 (Why This Architecture?)
-
-### 1. 왜 Python + Next.js 인가?
-
-| 장점                   | 이유                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| **Python (Backend)**   | 금융 데이터 분석의 강력함(Pandas/Numpy)을 활용하여 2000개 종목 실시간 계산 가능 |
-| **Next.js (Frontend)** | 반응형 UI로 사용자 경험 극대화, Server-Side Rendering (SSR)로 SEO/성능 최적화   |
-| **분리 아키텍처**      | 백엔드와 프론트엔드를 독립적으로 배포/확장 가능 (AWS ECS + Vercel 등)           |
-
-### 2. 왜 Market Gate 인가?
-
-| 아키텍처             | 이유                                                       |
-| -------------------- | ---------------------------------------------------------- |
-| **시장 우선 접근**   | 아무리 좋은 종목도 하락장에서는 5~10% 급락 가능성 있음     |
-| **리스크 완전 회피** | 환율 1350원 초과 시 모든 매수 자동 차단 → 계좌 보호        |
-| **거시/미시적 통합** | 환율(거시) + 기술적 지표(미시적) 결합으로 신호 정확도 향상 |
-
-### 3. 왜 AI 인가?
-
-| 기술적 분석          | AI 분석                       | 결합 효과               |
-| -------------------- | ----------------------------- | ----------------------- |
-| **과거 데이터 기반** | RSI, MACD, 이평선             | **과거** 패턴 포착 가능 |
-| **현재 맥락 기반**   | 뉴스, 수급, 테마              | **현재** 상황 이해      |
-| **결합**             | 과거 + 현재 = **승률 극대화** |
-
-**AI가 추가하는 가치:**
-1. **재료 지속성 판단**: 일시적인 뉴스(단순 공시) vs 지속 가능한 모멘텀 구분
-2. **악재 노출**: 뉴스에 숨겨진 리스크 식별
-3. **투자 가설 생성**: 단순한 매수/매도가 아닌, 논리적인 근거 제시
-
-### 4. 왜 Dual AI Engine 인가?
-
-| 단일 모델                                                 | Dual AI Engine                                          |
-| --------------------------------------------------------- | ------------------------------------------------------- |
-| **편향성(Bias)**: 특정 LLM의 특정 훈련 데이터 편향 가능성 | **교차 검증**: 두 모델이 동일 결론 시 신뢰도 상승       |
-| **비용(Cost)**: 고성능 모델(GPT-4o)만 사용 시 비용 부담   | **비용 최적화**: Gemini(저렴) + GPT(검증)으로 비용 절감 |
-| **신뢰도**: 80% 정확도                                    | **신뢰도 향상**: 크로스 밸리데이션으로 85%+ 달성 가능   |
-
-### 5. 왜 Async/Parallel Processing 인가?
-
-| 순차 처리                                  | 병렬 처리                                    |
-| ------------------------------------------ | -------------------------------------------- |
-| 2000개 종목 × 2초/종목 = **4000초 (67분)** | 2000개 종목 ÷ 5병렬 × 2초 = **800초 (13분)** |
-| API Rate Limit 걸림                        | 최적화된 병렬 처리로 시간 단축 + 안정성 확보 |
-
----
-
-## 🎯 결론 (Summary)
-
-**Closing Bet V2**는 다음 요소를 결합한 **AI 기반 투자 시스템**입니다:
-
-1. **Rule-based Screening**: 엄격한 기술적 필터링으로 신호 품질 보장
-2. **AI Reasoning**: Gemini 2.0 Flash + GPT-4o의 교차 검증으로 신뢰도 상승
-3. **Market-First Approach**: 시장 상태 먼저 점검으로 하락장 리스크 차단
-4. **Real-time Automation**: 스케줄러 + 다중 채널 알림으로 24/7 운용
-5. **User-Friendly Interface**: 챗봇 + 대시보드로 접근성 극대화
-
-**이 시스템이 제공하는 가치:**
-- ✅ **시간 절약**: 2000개 종목 수동 분석(수시간) → 자동 분석(수십 분)
-- ✅ **신뢰도 상승**: 단일 지표 → AI 교차 검증으로 승률 향상
-- ✅ **리스크 관리**: Market Gate + 손절가 규율로 계좌 보호
-- ✅ **실시간 대응**: 최신 뉴스 + 시장 데이터를 즉시 반영
-
----
-
-**개발 시작하기:**
-
-```bash
-# 1. 저장소 클론
-git clone <your-repo>
-cd closing-bet-v2
-
-# 2. 환경 설정
-cp .env.example .env
-# .env 파일에 API 키 입력
-
-# 3. 의존성 설치
-pip install -r requirements.txt
-cd frontend && npm install
-
-# 4. 실행
-python run.py  # 백엔드
-cd frontend && npm run dev  # 프론트엔드
-```
-
-**추가 리소스:**
-- [프로젝트 위키](./AGENTS.md) - 개발자용 기술 문서
-- [테스트 스위트](./tests/) - pytest 기반 테스트
-- [코드 스타일 가이드](./AGENTS.md#code-style-guidelines) - 일관된 코딩 규칙
-
-### 설치 및 실행
-
-1. **환경 설정**:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
-
-2. **API 키 설정 (.env)**:
-   ```env
-   GOOGLE_API_KEY=your_gemini_key
-   ZAI_API_KEY=your_zai_key
-   ```
-
-3. **메인 프로그램 실행**:
-   ```bash
-   python run.py
-   ```
-   *대화형 메뉴가 실행됩니다:*
-   1. 수급 스크리닝
-   2. VCP 시그널 생성
-   3. 종가베팅 V2 (핵심)
-   4. AI 분석 (종목 지정)
-   5. 서버 실행
-
-4. **데이터 전체 업데이트 (스케줄러 대용)**:
-   ```bash
-   python scripts/run_full_update.py
-   ```
-
-### 대시보드 (Frontend)
-Next.js 기반의 웹 대시보드를 통해 시각화된 데이터를 확인할 수 있습니다.
-```bash
-cd frontend
-npm run dev
-```
-
----
-
-## 💡 개발 철학 (Why This Architecture?)
-
-1. **왜 Python + Next.js 인가?**: 금융 데이터 분석의 강력함(Python/Pandas)과 사용자 경험을 극대화하는 반응형 UI(Next.js)를 분리하여 각자의 강점을 살렸습니다.
-2. **왜 Market Gate 인가?**: 아무리 좋은 종목도 하락장에서는 살아남기 힘듭니다. 개별 종목 분석보다 "시장의 상태"를 먼저 확인하는 것이 계좌를 지키는 핵심이라고 판단했습니다.
-3. **왜 AI 인가?**: 기술적 분석은 '과거'를 보지만, AI는 수급과 뉴스를 통해 '현재의 맥락'을 읽습니다. 이 둘의 결합이 승률을 극대화합니다.
 
 ---
 

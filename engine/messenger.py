@@ -102,7 +102,7 @@ class Messenger:
             })
             
         return {
-            "title": f"📊 종가베팅 V2 ({date_str})",
+            "title": f"📊 종가베팅 ({date_str})",
             "summary_title": f"✅ 총 {len(signals)}개 신호 생성",
             "summary_desc": f"📊 등급 분포: {result.by_grade}",
             "gate_info": f"Market Gate: {gate_status} ({gate_score}점)",
@@ -170,6 +170,10 @@ class Messenger:
             if truncated:
                 body_lines.append("\n\n✂️ <b>(메시지 길이 제한으로 하위 등급 종목은 생략되었습니다)</b>")
             
+            # 신호가 없을 경우 메시지 추가
+            if not body_lines:
+                body_lines.append("\n\n🚫 <b>오늘 조건에 부합하는 추천 종목이 없습니다.</b>\n내일의 기회를 기다려보세요! 🍀")
+            
             full_text = header_text + "".join(body_lines) + footer
             
             url = f"https://api.telegram.org/bot{self.telegram_token}/sendMessage"
@@ -216,6 +220,10 @@ class Messenger:
                     f"   🤖 *{s['ai_reason'][:60]}...*"
                 )
                 description_lines.append(item_text)
+
+            # 신호가 없을 경우
+            if not data['signals']:
+                description_lines.append("\n🚫 **오늘 조건에 부합하는 추천 종목이 없습니다.**\n내일의 기회를 기다려보세요! 🍀")
                 
             footer_text = "\n\n⚠️ 투자 참고용이며 손실에 대한 책임은 본인에게 있습니다."
             
@@ -231,7 +239,7 @@ class Messenger:
                 "title": data['title'],
                 "description": full_description,
                 "color": 0x00ff00, # Green
-                "footer": {"text": "AI Jongga V2 Bot"}
+                "footer": {"text": "AI Jongga Bot"}
             }
 
             payload = {
@@ -313,7 +321,17 @@ class Messenger:
                             🤖 AI 분석: {s['ai_reason']}
                         </div>
                     </div>
+                    </div>
                     <br>
+                """
+
+            if not data['signals']:
+                html_body += """
+                    <div style="text-align: center; padding: 30px; color: #666;">
+                        <span style="font-size: 3em;">🚫</span>
+                        <h3>오늘 조건에 부합하는 추천 종목이 없습니다.</h3>
+                        <p>내일의 기회를 기다려보세요! 🍀</p>
+                    </div>
                 """
 
             html_body += """

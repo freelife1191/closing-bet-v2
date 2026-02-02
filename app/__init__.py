@@ -52,6 +52,9 @@ except ImportError as e:
     blueprints = []
 
 def create_app():
+    # Ensure logs are printed to stdout
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    
     app = Flask(__name__)
 
     # Config

@@ -1,5 +1,5 @@
 """
-AI 종가베팅 V2 알림 서비스 모듈
+AI 종가베팅 알림 서비스 모듈
 Discord, Telegram, Slack, Email로 분석 결과를 발송합니다.
 """
 
@@ -44,7 +44,7 @@ class NotificationService:
     
     def format_jongga_message(self, signals: List[Dict], date_str: Optional[str] = None) -> str:
         """
-        종가베팅 V2 분석 결과를 메시지 포맷으로 변환
+        종가베팅 분석 결과를 메시지 포맷으로 변환
         
         Args:
             signals: 분석된 시그널 리스트
@@ -69,7 +69,7 @@ class NotificationService:
         
         # 헤더
         lines = [
-            f"📊 종가베팅 V2 ({date_str})",
+            f"📊 종가베팅 ({date_str})",
             "",
             f"✅ 선별된 신호: {len(signals)}개 (D등급 {filtered_count}개 제외)",
             f"📊 등급 분포: {grade_dist}",
@@ -267,7 +267,7 @@ class NotificationService:
             msg = MIMEMultipart()
             msg['From'] = self.smtp_user
             msg['To'] = ', '.join(self.email_recipients)
-            msg['Subject'] = f"📊 종가베팅 V2 알림 ({date_str})"
+            msg['Subject'] = f"📊 종가베팅 알림 ({date_str})"
             
             # 메시지 본문을 HTML로 변환 (줄바꿈 유지)
             html_message = message.replace('\n', '<br>')
@@ -288,7 +288,7 @@ class NotificationService:
 # 편의 함수
 def send_jongga_notification(signals: List[Dict], date_str: Optional[str] = None) -> Dict[str, bool]:
     """
-    종가베팅 V2 알림 발송 (편의 함수)
+    종가베팅 알림 발송 (편의 함수)
     
     Args:
         signals: 분석된 시그널 리스트

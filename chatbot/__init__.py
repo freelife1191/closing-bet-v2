@@ -9,4 +9,13 @@ def get_chatbot():
     global _chatbot_instance
     if _chatbot_instance is None:
         _chatbot_instance = KRStockChatbot("default_user")
+        
+        # Register cleanup on exit
+        import atexit
+        def cleanup_chatbot():
+            global _chatbot_instance
+            if _chatbot_instance:
+                _chatbot_instance.close()
+        atexit.register(cleanup_chatbot)
+        
     return _chatbot_instance

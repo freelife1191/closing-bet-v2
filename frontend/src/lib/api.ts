@@ -45,7 +45,7 @@ export interface KRMarketGate {
     us_gold?: { value: number; change_pct: number };
     us_silver?: { value: number; change_pct: number };
   };
-  global_indices?: {
+  indices?: {
     sp500: { value: number; change_pct: number };
     nasdaq: { value: number; change_pct: number };
   };
@@ -80,6 +80,7 @@ export interface KRAIAnalysis {
   signals: Array<{
     ticker: string;
     gpt_recommendation?: AIRecommendation;
+    perplexity_recommendation?: AIRecommendation;
     gemini_recommendation?: AIRecommendation;
     news?: NewsItem[];
   }>;
@@ -126,7 +127,7 @@ export const krAPI = {
   getHistoryDates: () => fetchAPI<{ dates: string[] }>('/api/kr/ai-history-dates'),
   getHistory: (date: string) => fetchAPI<KRAIAnalysis>(`/api/kr/ai-history/${date}`),
 
-  // 스크리너 실행 (VCP 수집 + AI 분석)
+  // 스크리너 실행 (Closing Bet)
   runScreener: async (capital = 50_000_000, markets = ['KOSPI', 'KOSDAQ'], target_date?: string) => {
     const response = await fetch('/api/kr/jongga-v2/run', {
       method: 'POST',
@@ -139,6 +140,25 @@ export const krAPI = {
     }
     return response.json();
   },
+
+  // VCP 스크리너 실행 (VCP Signals + AI)
+  runVCPScreener: async (target_date?: string, max_stocks = 50) => {
+    const response = await fetch('/api/kr/signals/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_date, max_stocks }),
+    });
+    if (!response.ok) {
+      if (response.status === 409) {
+        throw new Error('이미 분석이 진행 중입니다.');
+      }
+      const error = await response.json();
+      throw new Error(error.message || 'VCP Screener execution failed');
+    }
+    return response.json();
+  },
+
+  getVCPStatus: () => fetchAPI<{ running: boolean; message: string; progress: number }>('/api/kr/signals/status'),
 
   // Market Gate 개별 업데이트
   updateMarketGate: async (target_date?: string) => {

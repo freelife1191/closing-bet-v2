@@ -43,6 +43,7 @@ class ChartData:
 class SupplyData:
     foreign_buy_5d: int = 0
     inst_buy_5d: int = 0
+    retail_buy_5d: int = 0
     # Additional fields if needed by other components, but scorer only uses these
 
 @dataclass
@@ -109,9 +110,23 @@ class Signal:
             d['grade'] = self.grade.value
         if isinstance(self.status, Enum):
             d['status'] = self.status.value
-        # Handle date/datetime serialization if needed, but usually json dump handles isoformat or custom encoder
-        # Here we just return dict
-        # Flatten score and checklist for easier serialization if needed, but usually nested is fine
+            
+        # Serialize Date/Time objects
+        for key, value in d.items():
+            if isinstance(value, (date, datetime)):
+                d[key] = value.isoformat()
+                
+        # Handle nested lists/dicts if necessary (e.g. news_items)
+        if 'news_items' in d and isinstance(d['news_items'], list):
+            new_news = []
+            for item in d['news_items']:
+                if isinstance(item, dict):
+                    new_item = item.copy()
+                    if 'published_at' in new_item and isinstance(new_item['published_at'], (date, datetime)):
+                        new_item['published_at'] = new_item['published_at'].isoformat()
+                    new_news.append(new_item)
+            d['news_items'] = new_news
+            
         return d
 
 @dataclass

@@ -934,13 +934,13 @@ export default function JonggaV2Page() {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-indigo-500/20 bg-indigo-500/5 text-xs text-indigo-400 font-medium mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-ping"></span>
-            AI Powered Strategy
+            AI 기반 전략
           </div>
           <h2 className="text-4xl md:text-5xl font-bold tracking-tighter text-white leading-tight mb-2">
-            Closing <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-cyan-400">Bet V2</span>
+            종가 <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-cyan-400">베팅</span>
           </h2>
           <p className="text-gray-400 text-lg">
-            Gemini 3.0 Analysis + Institutional Supply Trend
+            Gemini 3.0 분석 + 기관 수급 추세
           </p>
         </div>
 
@@ -1887,7 +1887,7 @@ function GradeGuideModal({ isOpen, onClose }: { isOpen: boolean, onClose: () => 
                   <td className="px-4 py-3 font-bold text-rose-400 text-center text-sm">A 급</td>
                   <td className="px-4 py-3">
                     <span className="block text-rose-300 font-bold mb-1">5,000억 이상</span>
-                    <span className="text-slate-500">-</span>
+                    <span className="text-rose-400 font-bold">+5% 이상</span>
                   </td>
                   <td className="px-4 py-3 font-bold text-white">8점 이상</td>
                   <td className="px-4 py-3 text-slate-400">
@@ -1900,7 +1900,7 @@ function GradeGuideModal({ isOpen, onClose }: { isOpen: boolean, onClose: () => 
                   <td className="px-4 py-3 font-bold text-blue-400 text-center text-sm">B 급</td>
                   <td className="px-4 py-3">
                     <span className="block text-blue-300 font-bold mb-1">1,000억 이상</span>
-                    <span className="text-slate-500">-</span>
+                    <span className="text-rose-400 font-bold">+4% 이상</span>
                   </td>
                   <td className="px-4 py-3 font-bold text-white">6점 이상</td>
                   <td className="px-4 py-3 text-slate-400">
@@ -1910,11 +1910,25 @@ function GradeGuideModal({ isOpen, onClose }: { isOpen: boolean, onClose: () => 
                   <td className="px-4 py-3 text-slate-400">중형 주도주</td>
                 </tr>
                 <tr className="hover:bg-white/5 transition-colors">
-                  <td className="px-4 py-3 font-bold text-gray-500 text-center text-sm">C/D 급</td>
+                  <td className="px-4 py-3 font-bold text-emerald-400 text-center text-sm">C 급</td>
                   <td className="px-4 py-3">
-                    <span className="block text-slate-400 font-bold mb-1">500억 ~ 1,000억</span>
+                    <span className="block text-emerald-300 font-bold mb-1">500억 이상</span>
+                    <span className="text-rose-400 font-bold">+5% 이상</span>
                   </td>
-                  <td className="px-4 py-3 text-slate-500">6점 미만</td>
+                  <td className="px-4 py-3 font-bold text-white">8점 이상</td>
+                  <td className="px-4 py-3 text-slate-400">
+                    <div>거래량 3배↑</div>
+                    <div className="text-emerald-400">외인+기관 양매수</div>
+                  </td>
+                  <td className="px-4 py-3 text-slate-400">강소 주도주</td>
+                </tr>
+                <tr className="hover:bg-white/5 transition-colors">
+                  <td className="px-4 py-3 font-bold text-gray-400 text-center text-sm">D 급</td>
+                  <td className="px-4 py-3">
+                    <span className="block text-slate-400 font-bold mb-1">500억 이상</span>
+                    <span className="text-rose-400 font-bold">+4% 이상</span>
+                  </td>
+                  <td className="px-4 py-3 font-bold text-white">6점 이상</td>
                   <td className="px-4 py-3 text-slate-400">
                     <div>거래량 2배↑</div>
                     <div className="text-slate-500">수급 무관</div>

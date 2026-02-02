@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Engine - Configuration for 종가베팅 V2
+Engine - Configuration for 종가베팅
 """
 from dataclasses import dataclass
 from typing import List, Literal
@@ -9,7 +9,7 @@ from enum import Enum
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 
 class Grade(Enum):
@@ -87,19 +87,29 @@ class AppConfig:
     ANALYSIS_LLM_API_TIMEOUT = int(os.getenv("ANALYSIS_LLM_API_TIMEOUT", 120))
 
     # VCP Signals AI 분석 전용 설정 (멀티 AI 지원)
-    # VCP_AI_PROVIDERS: 쉼표로 구분된 AI 목록 (gemini,gpt)
+    # VCP_AI_PROVIDERS: 쉼표로 구분된 AI 목록 (gemini,gpt,perplexity)
+    # VCP_SECOND_PROVIDER: gemini 외에 추가로 사용할 AI (gpt 또는 perplexity)
+    VCP_SECOND_PROVIDER = os.getenv("VCP_SECOND_PROVIDER", "gpt").lower()
+    
     _vcp_providers = os.getenv("VCP_AI_PROVIDERS", "gemini,gpt")
     VCP_AI_PROVIDERS = [p.strip().lower() for p in _vcp_providers.split(",") if p.strip()]
     
     # 각 AI별 모델 설정
     VCP_GEMINI_MODEL = os.getenv("VCP_GEMINI_MODEL", "gemini-flash-latest")
     VCP_GPT_MODEL = os.getenv("VCP_GPT_MODEL", "gpt-4o")
+    VCP_PERPLEXITY_MODEL = os.getenv("VCP_PERPLEXITY_MODEL", "sonar-pro")
+
+    # Perplexity API Key
+    PERPLEXITY_API_KEY = os.getenv("PERPLEXITY_API_KEY", "").strip()
 
     # 데이터 소스
     DATA_SOURCE = os.getenv("DATA_SOURCE", "krx")
 
     # 캐시
     PRICE_CACHE_TTL = int(os.getenv("PRICE_CACHE_TTL", 300))
+
+    # Market Gate Update Interval
+    MARKET_GATE_UPDATE_INTERVAL_MINUTES = int(os.getenv("MARKET_GATE_UPDATE_INTERVAL_MINUTES", 30))
 
 
 config = SignalConfig()

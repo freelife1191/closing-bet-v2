@@ -43,12 +43,33 @@ def main():
         print(results.head(10).to_string())
 
     elif choice == "2":
-        print("\n📊 VCP 시그널 생성...")
-        from engine.screener import SmartMoneyScreener
-        screener = SmartMoneyScreener()
-        results = screener.run_screening(max_stocks=30)
-        signals = screener.generate_signals(results)
-        print(f"\n✅ {len(signals)}개 시그널 생성됨")
+        print("\n📊 VCP 시그널 생성 (Real Data + AI Analysis)...")
+        from engine.signal_tracker import create_tracker
+        import asyncio
+        import pandas as pd
+        
+        tracker = create_tracker()
+        signals_df = tracker.scan_today_signals()
+        
+        if not signals_df.empty:
+            print(f"\n🤖 {len(signals_df)}개 VCP 후보 감지. AI 정밀 분석 시작...")
+            analyzed_df = asyncio.run(tracker.analyze_signals_with_ai(signals_df))
+            
+            print(f"\n[AI 분석 결과]")
+            # 출력 컬럼 선택
+            cols = ['name', 'ticker', 'score', 'ai_action', 'ai_confidence', 'ai_reason']
+            # ai_reason은 너무 길 수 있으니 요약
+            analyzed_df['ai_reason'] = analyzed_df['ai_reason'].astype(str).str.slice(0, 50) + "..."
+            
+            print(analyzed_df[cols].to_string())
+            
+            # 저장 질문
+            save = input("\n결과를 저장하시겠습니까? (y/N): ").lower()
+            if save == 'y':
+                tracker._append_to_log(analyzed_df)
+                print("✅ signals_log.csv 저장 완료")
+        else:
+            print("⚠️ 감지된 시그널이 없습니다.")
 
     elif choice == "3":
         print("\n🎯 종가베팅 V2 실행...")

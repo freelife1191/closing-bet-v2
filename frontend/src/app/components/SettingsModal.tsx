@@ -7,8 +7,8 @@ import { useRouter } from 'next/navigation';
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  profile: { name: string; persona: string };
-  onSave: (name: string, persona: string) => Promise<void>;
+  profile: { name: string; email: string; persona: string };
+  onSave: (name: string, email: string, persona: string) => Promise<void>;
 }
 
 type Tab = 'profile' | 'api' | 'system';
@@ -17,6 +17,7 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>('profile');
   const [name, setName] = useState(profile.name);
+  const [email, setEmail] = useState(profile.email || 'user@example.com');
   const [persona, setPersona] = useState(profile.persona);
   const [isSaving, setIsSaving] = useState(false);
   const [envVars, setEnvVars] = useState<Record<string, string>>({});
@@ -26,11 +27,28 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
   const [isGoogleLoggedIn, setIsGoogleLoggedIn] = useState(false);
   const [googleUserInfo, setGoogleUserInfo] = useState<{ name: string, email: string } | null>(null);
 
+  // Watchlist State
+  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [newStock, setNewStock] = useState('');
+
   useEffect(() => {
     if (isOpen) {
+      setName(profile.name);
+      setEmail(profile.email || 'user@example.com');
+      setPersona(profile.persona);
+
       fetchEnvVars();
+      // Load watchlist from localStorage
+      const savedWatchlist = localStorage.getItem('watchlist');
+      if (savedWatchlist) {
+        try {
+          setWatchlist(JSON.parse(savedWatchlist));
+        } catch {
+          setWatchlist([]);
+        }
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, profile]);
 
   const fetchEnvVars = async () => {
     setIsLoadingEnv(true);
@@ -55,7 +73,7 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
     setIsSaving(true);
     try {
       // 1. Save Profile
-      await onSave(name, persona);
+      await onSave(name, email, persona);
 
       // 2. Save Env Vars
       const res = await fetch('/api/system/env', {
@@ -66,6 +84,9 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
 
       if (!res.ok) throw new Error("Failed to save env vars");
 
+      // 3. Save Watchlist to localStorage
+      localStorage.setItem('watchlist', JSON.stringify(watchlist));
+
     } catch (error) {
       console.error("Save error:", error);
       alert("설정 저장 중 오류가 발생했습니다.");
@@ -73,6 +94,25 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
       setIsSaving(false);
       onClose();
       router.refresh();
+    }
+  };
+
+  const handleAddStock = () => {
+    const trimmed = newStock.trim();
+    if (trimmed && !watchlist.includes(trimmed)) {
+      setWatchlist([...watchlist, trimmed]);
+      setNewStock('');
+    }
+  };
+
+  const handleRemoveStock = (stock: string) => {
+    setWatchlist(watchlist.filter(s => s !== stock));
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddStock();
     }
   };
 
@@ -163,6 +203,16 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
                     />
                   </div>
                   <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1.5">이메일</label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full bg-[#18181b] border border-white/10 rounded-lg px-4 py-2.5 text-white placeholder-gray-600 focus:outline-none focus:border-[#5c5cff]/50 transition-colors"
+                      placeholder="이메일 주소를 입력하세요"
+                    />
+                  </div>
+                  <div>
                     <label className="block text-xs font-bold text-gray-500 mb-1.5">직무 / 역할</label>
                     <div className="relative">
                       <select className="w-full bg-[#18181b] border border-white/10 rounded-lg px-4 py-2.5 text-white appearance-none focus:outline-none focus:border-[#5c5cff]/50 transition-colors">
@@ -211,6 +261,51 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
                       >
                         연동 해제
                       </button>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              <section>
+                <h3 className="text-lg font-bold text-white mb-2">관심 종목</h3>
+                <div className="bg-[#27272a] rounded-xl border border-white/5 p-5 space-y-4">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newStock}
+                      onChange={(e) => setNewStock(e.target.value)}
+                      onKeyPress={handleKeyPress}
+                      className="flex-1 bg-[#18181b] border border-white/10 rounded-lg px-4 py-2.5 text-white placeholder-gray-600 focus:outline-none focus:border-[#5c5cff]/50 transition-colors"
+                      placeholder="종목명 또는 코드 입력 (예: 삼성전자, 005930)"
+                    />
+                    <button
+                      onClick={handleAddStock}
+                      className="px-4 py-2 bg-[#5c5cff] hover:bg-[#4b4bff] text-white text-sm font-bold rounded-lg transition-colors"
+                    >
+                      추가
+                    </button>
+                  </div>
+
+                  {watchlist.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {watchlist.map((stock) => (
+                        <span
+                          key={stock}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#18181b] border border-white/10 rounded-full text-sm text-gray-200"
+                        >
+                          {stock}
+                          <button
+                            onClick={() => handleRemoveStock(stock)}
+                            className="w-4 h-4 flex items-center justify-center rounded-full hover:bg-red-500/20 text-gray-500 hover:text-red-400 transition-colors"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-sm text-gray-500 text-center py-2">
+                      관심 종목을 추가하면 AI 챗봇이 해당 종목을 분석해드립니다.
                     </div>
                   )}
                 </div>
@@ -356,8 +451,8 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
                       <button
                         onClick={() => handleEnvChange('AI_PROVIDER', 'gemini')}
                         className={`flex flex-col items-center justify-center p-4 rounded-lg border transition-all ${(envVars['AI_PROVIDER'] || 'gemini') === 'gemini'
-                            ? 'bg-blue-500/10 border-blue-500 text-blue-400'
-                            : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
+                          ? 'bg-blue-500/10 border-blue-500 text-blue-400'
+                          : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
                           }`}
                       >
                         <i className="fas fa-robot text-xl mb-2"></i>
@@ -367,8 +462,8 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
                       <button
                         onClick={() => handleEnvChange('AI_PROVIDER', 'openai')}
                         className={`flex flex-col items-center justify-center p-4 rounded-lg border transition-all ${envVars['AI_PROVIDER'] === 'openai'
-                            ? 'bg-green-500/10 border-green-500 text-green-400'
-                            : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
+                          ? 'bg-green-500/10 border-green-500 text-green-400'
+                          : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
                           }`}
                       >
                         <i className="fas fa-brain text-xl mb-2"></i>
@@ -378,8 +473,8 @@ export default function SettingsModal({ isOpen, onClose, profile, onSave }: Sett
                       <button
                         onClick={() => handleEnvChange('AI_PROVIDER', 'anthropic')}
                         className={`flex flex-col items-center justify-center p-4 rounded-lg border transition-all ${envVars['AI_PROVIDER'] === 'anthropic'
-                            ? 'bg-purple-500/10 border-purple-500 text-purple-400'
-                            : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
+                          ? 'bg-purple-500/10 border-purple-500 text-purple-400'
+                          : 'bg-[#18181b] border-white/10 text-gray-400 hover:bg-white/5'
                           }`}
                       >
                         <i className="fas fa-magic text-xl mb-2"></i>

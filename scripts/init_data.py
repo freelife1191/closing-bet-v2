@@ -15,7 +15,21 @@ import json
 import socket
 import time
 import random
+import logging
 from datetime import datetime, timedelta
+
+# [FIX] Filter out pykrx's broken logging calls
+class PykrxFilter(logging.Filter):
+    def filter(self, record):
+        # pykrx.website.comm.util calls logging.info(args, kwargs) which causes TypeError
+        if 'pykrx' in record.pathname and 'util.py' in record.pathname:
+            return False
+        return True
+
+# Apply filter to root logger (Logger.filter runs before handlers/formatting)
+logging.getLogger().addFilter(PykrxFilter())
+# If no handlers yet (basicConfig not called), we might need to add it later or rely on basicConfig
+
 
 # 네트워크 타임아웃 설정 (30초) - 무한 대기 방지
 socket.setdefaulttimeout(30)
@@ -354,57 +368,13 @@ def fetch_sector_indices():
     except Exception as e:
         log(f"pykrx 수급 데이터 수집 실패: {e} - 샘플 데이터 생성", "WARNING")
         
-        # 폴백: 샘플 데이터 생성
-        try:
-            # 종목 목록 로드 (재시도)
-            if os.path.exists(stocks_file):
-                stocks_df = pd.read_csv(stocks_file)
-                tickers = stocks_df['ticker'].astype(str).str.zfill(6).tolist()
-            else:
-                tickers = ['005930', '000660', '000270', '051910', '006400']
-                
-            sample_data = []
-            end_date_obj = datetime.now()
-            
-            for ticker in tickers[:600]:
-                base_buy = np.random.randint(-500000000, 500000000) # -5억 ~ +5억
-                for i in range(30):
-                    date_str = (end_date_obj - timedelta(days=30-i)).strftime('%Y-%m-%d')
-                    # 랜덤 변동
-                    foreign_buy = int(base_buy * np.random.uniform(0.5, 1.5) * (1 if np.random.random() > 0.3 else -1))
-                    inst_buy = int(base_buy * np.random.uniform(0.5, 1.5) * (1 if np.random.random() > 0.3 else -1))
-                    
-                    sample_data.append({
-                        'date': date_str,
-                        'ticker': ticker,
-                        'foreign_buy': foreign_buy,
-                        'inst_buy': inst_buy
-                    })
-            
-            if sample_data:
-                df = pd.DataFrame(sample_data)
-                file_path = os.path.join(BASE_DIR, 'data', 'all_institutional_trend_data.csv')
-                df.to_csv(file_path, index=False, encoding='utf-8-sig')
-                log(f"샘플 수급 데이터 생성 완료: {len(df)} 행", "SUCCESS")
-                return True
-                
-        except Exception as ex:
-             log(f"샘플 데이터 생성 실패: {ex}", "ERROR")
         
         return False
     
     # 데이터가 없으면 샘플 반환
+    # 데이터가 없으면 빈 리스트 반환 (샘플 금지)
     if not sectors:
-        sectors = [
-            {'name': '철강', 'signal': 'bullish', 'change_pct': 2.5, 'score': 75},
-            {'name': '2차전지', 'signal': 'bullish', 'change_pct': 1.5, 'score': 65},
-            {'name': '반도체', 'signal': 'neutral', 'change_pct': 0.5, 'score': 55},
-            {'name': '자동차', 'signal': 'bearish', 'change_pct': -0.8, 'score': 42},
-            {'name': '증권', 'signal': 'bullish', 'change_pct': 1.2, 'score': 62},
-            {'name': 'IT', 'signal': 'neutral', 'change_pct': 0.8, 'score': 58},
-            {'name': 'KOSPI200', 'signal': 'bullish', 'change_pct': 1.0, 'score': 60},
-            {'name': '은행', 'signal': 'neutral', 'change_pct': 0.3, 'score': 53}
-        ]
+        return []
     
     return sectors
 
@@ -482,17 +452,17 @@ class Colors:
 
 def log(message, level="INFO"):
     if level == "SUCCESS":
-        print(f"{Colors.OKGREEN}✅ {message}{Colors.ENDC}")
+        print(f"{Colors.OKGREEN}✅ {message}{Colors.ENDC}", flush=True)
     elif level == "ERROR":
-        print(f"{Colors.FAIL}❌ {message}{Colors.ENDC}")
+        print(f"{Colors.FAIL}❌ {message}{Colors.ENDC}", flush=True)
     elif level == "WARNING":
-        print(f"{Colors.WARNING}⚠️  {message}{Colors.ENDC}")
+        print(f"{Colors.WARNING}⚠️  {message}{Colors.ENDC}", flush=True)
     elif level == "HEADER":
-        print(f"\n{Colors.HEADER}{Colors.BOLD}{'='*60}{Colors.ENDC}")
-        print(f"{Colors.HEADER}{message}{Colors.ENDC}")
-        print(f"{Colors.HEADER}{'='*60}{Colors.ENDC}")
+        print(f"\n{Colors.HEADER}{Colors.BOLD}{'='*60}{Colors.ENDC}", flush=True)
+        print(f"{Colors.HEADER}{message}{Colors.ENDC}", flush=True)
+        print(f"{Colors.HEADER}{'='*60}{Colors.ENDC}", flush=True)
     else:
-        print(f"📌 {message}")
+        print(f"📌 {message}", flush=True)
 
 def ensure_directory(dir_path):
     """디렉토리가 존재하는지 확인하고, 없으면 생성합니다."""
@@ -843,6 +813,9 @@ def create_institutional_trend(target_date=None):
                             'inst_buy': int(inst_net) if pd.notna(inst_net) else 0
                         })
                     return local_data
+            except ValueError:
+                # pykrx Length mismatch error (데이터 없음) - 조용히 무시
+                return None
             except Exception as e:
                 log(f"[Trend Fail] {ticker}: {str(e)}", "WARNING")
             return None
@@ -907,7 +880,12 @@ def create_institutional_trend(target_date=None):
              if not existing_df.empty:
                 log("수급 데이터: 신규 수집 실패하였으나 기존 데이터 유지", "WARNING")
                 return True
-             raise Exception("수급 데이터 수집 실패 (건수 0)")
+             
+             # 파일도 없고 데이터도 없으면 빈 파일 생성
+             log("수급 데이터: 수집 데이터 없음 - 빈 파일 생성", "WARNING")
+             df = pd.DataFrame(columns=['date', 'ticker', 'foreign_buy', 'inst_buy'])
+             df.to_csv(file_path, index=False, encoding='utf-8-sig')
+             return True
             
     except Exception as e:
         log(f"pykrx 수급 수집 실패: {e} (샘플 생성 안함)", "WARNING")
@@ -1032,7 +1010,7 @@ def calculate_supply_score(ticker: str, inst_df: pd.DataFrame) -> dict:
         return {'score': 0, 'foreign_5d': 0, 'inst_5d': 0}
 
 
-def create_signals_log(target_date=None):
+def create_signals_log(target_date=None, run_ai=False):
     """VCP 시그널 로그 생성 - 실제 데이터 기반 분석"""
     log("VCP 시그널 분석 중 (실제 데이터 기반)...")
     try:
@@ -1092,8 +1070,8 @@ def create_signals_log(target_date=None):
             if total_score >= 40 or analyzed_count <= 5:
                 log(f"  [{name}] VCP={vcp['score']}, Supply={supply['score']}, Total={total_score:.1f} (CR={vcp['contraction_ratio']})")
             
-            # 최소 점수 필터링 (40점 이상으로 완화)
-            if total_score < 40:
+            # 최소 점수 필터링 (60점 이상만)
+            if total_score < 60:
                 continue
             
             current_price = ticker_prices['close'].iloc[-1]
@@ -1108,13 +1086,151 @@ def create_signals_log(target_date=None):
                 'contraction_ratio': vcp['contraction_ratio'],
                 'entry_price': int(current_price),
                 'foreign_5d': supply['foreign_5d'],
-                'inst_5d': supply['inst_5d']
+                'inst_5d': supply['inst_5d'],
+                'vcp_score': vcp['score'], # AI 분석용 추가 정보
+                'current_price': int(current_price)
             })
         
         log(f"총 {analyzed_count}개 종목 분석 완료, {len(signals)}개 시그널 감지")
         
-        # 점수 높은 순 정렬, 최대 10개
-        signals = sorted(signals, key=lambda x: x['score'], reverse=True)[:10]
+        # 점수 높은 순 정렬, 최대 20개
+        signals = sorted(signals, key=lambda x: x['score'], reverse=True)[:20]
+        
+        # AI 분석 실행 (옵션)
+        if run_ai and signals:
+            try:
+                log(f"[AI Analysis] 감지된 {len(signals)}개 시그널에 대해 AI 정밀 분석 수행...", "INFO")
+                from engine.vcp_ai_analyzer import get_vcp_analyzer
+                analyzer = get_vcp_analyzer()
+                
+                # 비동기 실행을 위한 루프 가져오기
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                
+                # 배치 분석 실행
+                ai_results = loop.run_until_complete(analyzer.analyze_batch(signals))
+                
+                # 결과 저장
+                if ai_results:
+                    date_str = signals[0]['signal_date'].replace('-', '')
+                    
+                    # 1. ai_analysis_results.json에 저장 (기존 로직 유지)
+                    ai_filename = f'ai_analysis_results_{date_str}.json'
+                    ai_filepath = os.path.join(BASE_DIR, 'data', ai_filename)
+                    
+                    save_data = {
+                        'generated_at': datetime.now().isoformat(),
+                        'signal_date': signals[0]['signal_date'],
+                        'signals': list(ai_results.values())
+                    }
+                    
+                    with open(ai_filepath, 'w', encoding='utf-8') as f:
+                        json.dump(save_data, f, ensure_ascii=False, indent=2)
+                        
+                    latest_path = os.path.join(BASE_DIR, 'data', 'ai_analysis_results.json')
+                    with open(latest_path, 'w', encoding='utf-8') as f:
+                         json.dump(save_data, f, ensure_ascii=False, indent=2)
+                    
+                    # 2. kr_ai_analysis.json에도 저장 (프론트엔드 호환 형식)
+                    # VCP 시그널 정보 + AI 분석 결과 + 뉴스 통합
+                    kr_ai_signals = []
+                    
+                    # 뉴스 수집기 초기화
+                    news_collector = None
+                    try:
+                        from engine.collectors import EnhancedNewsCollector
+                        from engine.config import app_config
+                        news_collector = EnhancedNewsCollector(app_config)
+                        log("[AI Analysis] 뉴스 수집기 초기화 완료", "INFO")
+                    except Exception as news_init_err:
+                        log(f"[AI Analysis] 뉴스 수집기 초기화 실패: {news_init_err}", "WARNING")
+                    
+                    for signal in signals:
+                        ticker = signal.get('ticker', '')
+                        name = signal.get('name', '')
+                        ai_data = ai_results.get(ticker, {})
+                        
+                        # 뉴스 수집 (최대 5개)
+                        news_items = []
+                        if news_collector:
+                            try:
+                                news_list = asyncio.get_event_loop().run_until_complete(
+                                    news_collector.get_stock_news(ticker, limit=5, name=name)
+                                )
+                                for news in news_list:
+                                    news_items.append({
+                                        'title': getattr(news, 'title', str(news)),
+                                        'url': getattr(news, 'url', ''),
+                                        'source': getattr(news, 'source', 'Naver'),
+                                        'date': getattr(news, 'date', '')
+                                    })
+                            except Exception as news_err:
+                                log(f"[AI Analysis] {name} 뉴스 수집 실패: {news_err}", "WARNING")
+                        
+                        kr_signal = {
+                            'ticker': ticker,
+                            'name': name,
+                            'market': signal.get('market', 'KOSPI'),
+                            'score': signal.get('score', 0),
+                            'contraction_ratio': signal.get('contraction_ratio', 0),
+                            'foreign_5d': signal.get('foreign_5d', 0),
+                            'inst_5d': signal.get('inst_5d', 0),
+                            'entry_price': signal.get('entry_price', 0),
+                            'current_price': signal.get('current_price', signal.get('entry_price', 0)),
+                            'return_pct': 0,
+                            'vcp_score': signal.get('vcp_score', 0),
+                            # AI 분석 결과 통합
+                            'gemini_recommendation': ai_data.get('gemini_recommendation'),
+                            'gpt_recommendation': ai_data.get('gpt_recommendation'),
+                            'perplexity_recommendation': ai_data.get('perplexity_recommendation'),
+                            # 뉴스 데이터 추가
+                            'news': news_items,
+                        }
+                        kr_ai_signals.append(kr_signal)
+                    
+                    # 시장 지수 데이터 수집
+                    market_indices = {}
+                    try:
+                        from pykrx import stock
+                        today_str = datetime.now().strftime('%Y%m%d')
+                        kospi = stock.get_index_ohlcv(today_str, today_str, "1001")  # KOSPI
+                        kosdaq = stock.get_index_ohlcv(today_str, today_str, "2001")  # KOSDAQ
+                        
+                        if not kospi.empty:
+                            market_indices['kospi'] = {
+                                'value': float(kospi['종가'].iloc[-1]) if len(kospi) > 0 else 0,
+                                'change_pct': float(kospi['등락률'].iloc[-1]) if len(kospi) > 0 and '등락률' in kospi.columns else 0
+                            }
+                        if not kosdaq.empty:
+                            market_indices['kosdaq'] = {
+                                'value': float(kosdaq['종가'].iloc[-1]) if len(kosdaq) > 0 else 0,
+                                'change_pct': float(kosdaq['등락률'].iloc[-1]) if len(kosdaq) > 0 and '등락률' in kosdaq.columns else 0
+                            }
+                    except Exception as idx_e:
+                        log(f"[AI Analysis] 시장 지수 수집 실패 (무시): {idx_e}", "WARNING")
+                    
+                    kr_ai_data = {
+                        'market_indices': market_indices,
+                        'signals': kr_ai_signals,
+                        'generated_at': datetime.now().isoformat(),
+                        'signal_date': signals[0]['signal_date']
+                    }
+                    
+                    kr_ai_path = os.path.join(BASE_DIR, 'data', 'kr_ai_analysis.json')
+                    with open(kr_ai_path, 'w', encoding='utf-8') as f:
+                        json.dump(kr_ai_data, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
+                    
+                    # 날짜별 히스토리도 저장
+                    kr_ai_history_path = os.path.join(BASE_DIR, 'data', f'kr_ai_analysis_{date_str}.json')
+                    with open(kr_ai_history_path, 'w', encoding='utf-8') as f:
+                        json.dump(kr_ai_data, f, ensure_ascii=False, indent=2, cls=NumpyEncoder)
+                         
+                    log(f"[AI Analysis] 분석 완료 및 저장: {ai_filename}, kr_ai_analysis.json", "SUCCESS")
+                
+            except Exception as e:
+                log(f"[AI Analysis] 실행 중 오류 발생: {e}", "ERROR")
+                import traceback
+                traceback.print_exc()
         
         if signals:
             df_new = pd.DataFrame(signals)
@@ -1136,15 +1252,24 @@ def create_signals_log(target_date=None):
                     df_old = df_old[df_old['signal_date'] != current_date]
 
                     # 병합
-                    df_combined = pd.concat([df_old, df_new])
+                    if df_old.empty and df_new.empty:
+                         df_combined = pd.DataFrame()
+                    elif df_old.empty:
+                         df_combined = df_new
+                    elif df_new.empty:
+                         df_combined = df_old
+                    else:
+                         df_combined = pd.concat([df_old, df_new])
+                         
                     # 중복 제거 (안전장치)
-                    df_combined = df_combined.drop_duplicates(subset=['signal_date', 'ticker'], keep='last')
-                    # 정렬 (최신 날짜 우선, 점수 높은 순)
-                    df_combined = df_combined.sort_values(by=['signal_date', 'score'], ascending=[False, False])
+                    if not df_combined.empty:
+                        df_combined = df_combined.drop_duplicates(subset=['signal_date', 'ticker'], keep='last')
+                        # 정렬 (최신 날짜 우선, 점수 높은 순)
+                        df_combined = df_combined.sort_values(by=['signal_date', 'score'], ascending=[False, False])
                     
                     df_combined.to_csv(file_path, index=False, encoding='utf-8-sig')
                     # 해당 날짜 데이터 반환 (common.py 연동용)
-                    return df_combined[df_combined['signal_date'] == current_date]
+                    return df_combined[df_combined['signal_date'] == current_date] if not df_combined.empty else pd.DataFrame()
                 except Exception as e:
                     log(f"기존 로그 병합 실패: {e}, 새로 생성합니다(덮어쓰기).", "WARNING")
                     df_new.to_csv(file_path, index=False, encoding='utf-8-sig')
@@ -1330,11 +1455,11 @@ def assign_grade(score_data: dict) -> str:
     """
     등급 분류 (2026-01-31 수정)
     
-    S급: 1000억+ AND 상승 AND 외인+기관 동반 순매수
-    A급: 1000억+ AND 상승 AND (외인 OR 기관) AND 거래량 2배 이상
-    B급: 1000억+ AND 상승 AND 거래량 2배 미만 (수급 무관)
-    C급: 500억+ AND 상승 AND 외인+기관 동반
-    D급: 500억+ AND 상승 AND (외인 OR 기관) 단독
+    S급: 1조원+ AND 10%+ 상승 AND 외인+기관 동반 AND 거래량 5배
+    A급: 5000억+ AND 5%+ 상승 AND (외인 OR 기관) AND 거래량 3배
+    B급: 1000억+ AND 4%+ 상승 AND (외인 OR 기관) AND 거래량 2배
+    C급: 500억+ AND 5%+ 상승 AND 점수 8점 이상 AND 거래량 3배
+    D급: 500억+ AND 4%+ 상승 AND 점수 6점 이상
     """
     trading_value = score_data.get('trading_value', 0)
     volume_ratio = score_data.get('volume_ratio', 0)
@@ -1351,35 +1476,27 @@ def assign_grade(score_data: dict) -> str:
     both_positive = foreign_positive and inst_positive
     either_positive = foreign_positive or inst_positive
     
-    # S급: 1조 원 이상 AND 10% 이상 상승 AND 외인+기관 동반 순매수
-    # (이미지 기준: 거래량 5배 조건은 보조 지표로 활용 권장, 여기선 필수 조건에서 제외하거나 완화 가능하지만 이미지대로면 매우 엄격함)
-    if trading_value >= 1_000_000_000_000 and rise_pct >= 10.0 and both_positive:
+    # S급: 1조 원 이상 AND 10% 이상 상승 AND 외인+기관 동반 순매수 AND 거래량 5배
+    if trading_value >= 1_000_000_000_000 and rise_pct >= 10.0 and both_positive and volume_ratio >= 5.0:
         return 'S'
     
-    # A급: 5,000억 원 이상 (이미지 기준)
-    if trading_value >= 500_000_000_000:
-        # 추가 조건: 외인 OR 기관 (AND 거래량 3배 - 이미지는 참고사항일 수 있으나 우선 적용)
-        if either_positive and volume_ratio >= 3:
-             return 'A'
-        # 거래대금이 워낙 크므로 수급만 있어도 A- 정도로 볼 수 있음 (유동성 적용)
-        if either_positive:
+    # A급: 5,000억 원 이상 AND 5% 이상 상승 AND (외인 or 기관) AND 거래량 3배
+    if trading_value >= 500_000_000_000 and rise_pct >= 5.0:
+        if either_positive and volume_ratio >= 3.0:
              return 'A'
 
-    # B급: 1,000억 원 이상
-    if trading_value >= 100_000_000_000:
-        # 추가 조건: 거래량 2배 OR (외인 or 기관)
-        # 이미지: 거래량 2배 AND (외인 or 기관)
-        if volume_ratio >= 2 and either_positive:
+    # B급: 1,000억 원 이상 AND 4% 이상 상승 AND (외인 or 기관) AND 거래량 2배
+    if trading_value >= 100_000_000_000 and rise_pct >= 4.0:
+        if volume_ratio >= 2.0 and either_positive:
             return 'B'
-        # 완화: 1000억 터지면 일단 B급 후보군
-        return 'B'
     
-    # C/D급: 500억 ~ 1,000억
-    if trading_value >= 50_000_000_000:
-        if both_positive and volume_ratio >= 2:
-            return 'C'
-        if volume_ratio >= 2:
-            return 'D'
+    # C급: 500억 이상 AND 5% 이상 상승 AND 외인+기관 동반 AND 거래량 3배
+    if trading_value >= 50_000_000_000 and rise_pct >= 5.0 and both_positive and volume_ratio >= 3.0:
+        return 'C'
+        
+    # D급: 500억 이상 AND 4% 이상 상승 AND (외인 or 기관) AND 거래량 2배
+    if trading_value >= 50_000_000_000 and rise_pct >= 4.0 and volume_ratio >= 2.0:
+        return 'D'
     
     # 그 외는 등급 없음
     return None

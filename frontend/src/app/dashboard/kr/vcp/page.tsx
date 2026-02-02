@@ -71,6 +71,14 @@ export default function VCPSignalsPage() {
     { cmd: '/clear', desc: '대화 내역 초기화' },
   ];
 
+  const VCP_SUGGESTIONS = [
+    "이 종목 VCP 패턴 분석해줘",
+    "수급(기관/외국인) 상황 어때?",
+    "AI 매매 의견(Gemini/Perplexity) 알려줘",
+    "진입가와 손절가 추천해줘",
+    "관련된 최신 뉴스 있어?"
+  ];
+
   const filteredCommands = chatInput.startsWith('/')
     ? SLASH_COMMANDS.filter(c => c.cmd.toLowerCase().startsWith(chatInput.toLowerCase()))
     : [];
@@ -111,8 +119,22 @@ export default function VCPSignalsPage() {
     }
   };
 
-  // AI 탭 상태 (GPT vs Gemini)
-  const [activeAiTab, setActiveAiTab] = useState<'gpt' | 'gemini'>('gemini');
+  // AI 탭 상태 (GPT vs Gemini vs Perplexity)
+  const [activeAiTab, setActiveAiTab] = useState<'gpt' | 'gemini' | 'perplexity'>('gemini');
+
+  // 선택된 종목 변경 시 AI 탭 자동 조정
+  useEffect(() => {
+    if (!selectedStock || !aiData?.signals) return;
+
+    const stock = aiData.signals.find(s => s.ticker === selectedStock.ticker);
+    if (!stock) return;
+
+    // 현재 탭에 데이터가 없으면 다른 탭으로 자동 전환
+    if (activeAiTab === 'gpt' && !stock.gpt_recommendation) {
+      if (stock.perplexity_recommendation) setActiveAiTab('perplexity');
+      else if (stock.gemini_recommendation) setActiveAiTab('gemini');
+    }
+  }, [selectedStock, aiData, activeAiTab]);
 
   // 날짜 선택 상태
   const [activeDateTab, setActiveDateTab] = useState<'latest' | 'history'>('latest');
@@ -123,7 +145,40 @@ export default function VCPSignalsPage() {
   useEffect(() => {
     loadSignals();
     loadMarketGate();
+    checkRunningStatus();
   }, []);
+
+  // 새로고침/재방문 시 실행 상태 복구
+  const checkRunningStatus = async () => {
+    try {
+      const status = await krAPI.getVCPStatus();
+      if (status.running) {
+        setScreenerRunning(true);
+        setScreenerMessage(`🔄 ${status.message} (재개됨)`);
+
+        // 폴링 재시작
+        const pollInterval = setInterval(async () => {
+          try {
+            const s = await krAPI.getVCPStatus();
+            if (s.running) {
+              setScreenerMessage(`🔄 ${s.message} (${s.progress || 0}%)`);
+            } else {
+              clearInterval(pollInterval);
+              setScreenerMessage('✅ 업데이트 완료! 데이터 로딩...');
+              await loadSignals();
+              await loadMarketGate();
+              setScreenerRunning(false);
+              setTimeout(() => setScreenerMessage(null), 3000);
+            }
+          } catch (e) {
+            console.error(e);
+          }
+        }, 2000);
+      }
+    } catch (e) {
+      console.error("Failed to check status:", e);
+    }
+  };
 
   const loadMarketGate = async () => {
     try {
@@ -276,12 +331,16 @@ export default function VCPSignalsPage() {
     return value.toLocaleString();
   };
 
-  const getAIBadge = (ticker: string, model: 'gpt' | 'gemini') => {
+  const getAIBadge = (ticker: string, model: 'gpt' | 'gemini' | 'perplexity') => {
     if (!aiData) return null;
     const stock = aiData.signals?.find((s) => s.ticker === ticker);
     if (!stock) return null;
 
-    const rec = model === 'gpt' ? stock.gpt_recommendation : stock.gemini_recommendation;
+    let rec;
+    if (model === 'gpt') rec = stock.gpt_recommendation;
+    else if (model === 'perplexity') rec = stock.perplexity_recommendation;
+    else rec = stock.gemini_recommendation;
+
     if (!rec) return <span className="text-gray-500 text-[10px]">-</span>;
 
     const action = rec.action?.toUpperCase();
@@ -325,7 +384,10 @@ export default function VCPSignalsPage() {
       const res = await fetch('/api/kr/chatbot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: fullMessage }),
+        body: JSON.stringify({
+          message: fullMessage,
+          persona: 'vcp'
+        }),
       });
       const data = await res.json();
       if (data.response) {
@@ -350,10 +412,10 @@ export default function VCPSignalsPage() {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-blue-500/20 bg-blue-500/5 text-xs text-blue-400 font-medium mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping"></span>
-            VCP Pattern Scanner
+            VCP 패턴 스캐너
           </div>
           <h2 className="text-4xl md:text-5xl font-bold tracking-tighter text-white leading-tight mb-2">
-            VCP <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400">Signals</span>
+            VCP <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-400">시그널</span>
           </h2>
           <p className="text-gray-400 text-lg">Volatility Contraction Pattern + 기관/외국인 수급</p>
         </div>
@@ -369,20 +431,46 @@ export default function VCPSignalsPage() {
             onClick={async () => {
               if (screenerRunning) return;
               setScreenerRunning(true);
-              setScreenerMessage('스크리너 실행 중...');
+              // 1. 실행 요청
+              setScreenerMessage('분석 요청 중...');
+
               try {
-                await krAPI.runScreener();
-                setScreenerMessage('✅ 스크리너 완료! 데이터 새로고침...');
-                // 데이터 새로고침
-                await loadSignals();
-                await loadMarketGate();
-                setScreenerMessage('✅ 업데이트 완료!');
-                setTimeout(() => setScreenerMessage(null), 3000);
+                await krAPI.runVCPScreener();
+                setScreenerMessage('분석 시작...');
+
+                // 2. 폴링 시작
+                const pollInterval = setInterval(async () => {
+                  try {
+                    const status = await krAPI.getVCPStatus();
+                    if (status.running) {
+                      setScreenerMessage(`🔄 ${status.message} (${status.progress || 0}%)`);
+                    } else {
+                      // 완료됨
+                      clearInterval(pollInterval);
+                      setScreenerMessage('✅ 데이터 로딩 중...');
+
+                      // 데이터 새로고침
+                      try {
+                        await loadSignals();
+                        await loadMarketGate();
+                      } catch (loadErr) {
+                        console.error("Data load error:", loadErr);
+                      }
+
+                      setScreenerMessage('✅ 업데이트 완료!');
+                      setScreenerRunning(false);
+                      setTimeout(() => setScreenerMessage(null), 3000);
+                    }
+                  } catch (err) {
+                    console.error("Polling error:", err);
+                    // 에러 발생해도 일단 계속 폴링 (일시적일 수 있음)
+                  }
+                }, 2000); // 2초마다 확인
+
               } catch (e: any) {
-                setScreenerMessage(`❌ 오류: ${e.message || '스크리너 실패'}`);
-                setTimeout(() => setScreenerMessage(null), 5000);
-              } finally {
+                setScreenerMessage(`❌ 오류: ${e.message || '요청 실패'}`);
                 setScreenerRunning(false);
+                setTimeout(() => setScreenerMessage(null), 5000);
               }
             }}
             disabled={screenerRunning}
@@ -409,12 +497,12 @@ export default function VCPSignalsPage() {
       {/* Inline Chart + AI Analysis Grid (BLUEPRINT Layout) */}
 
 
-      {/* Live VCP Signals 테이블 */}
+      {/* 실시간 VCP 시그널 테이블 */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <h3 className="text-lg font-bold text-white flex items-center gap-2">
             <span className="w-1 h-5 bg-blue-500 rounded-full"></span>
-            Live VCP Signals
+            실시간 VCP 시그널
           </h3>
           <span className="px-2 py-0.5 bg-blue-500/20 text-blue-400 text-xs font-bold rounded-full">
             TOP {Math.min(signals.length, 20)}
@@ -511,7 +599,11 @@ export default function VCPSignalsPage() {
                   <SimpleTooltip text="진입가 대비 현재 수익률 (%)">Return</SimpleTooltip>
                 </th>
                 <th className="px-4 py-3 font-semibold text-center">
-                  <SimpleTooltip text="GPT-4o 기반 매매 의견">GPT</SimpleTooltip>
+                  <SimpleTooltip text="Second AI 기반 매매 의견">
+                    {signals.length > 0 && aiData?.signals?.some(s => s.perplexity_recommendation)
+                      ? 'Perplexity'
+                      : 'GPT'}
+                  </SimpleTooltip>
                 </th>
                 <th className="px-4 py-3 font-semibold text-center">
                   <SimpleTooltip text="Gemini Pro 기반 매매 의견" align="right">Gemini</SimpleTooltip>
@@ -583,7 +675,11 @@ export default function VCPSignalsPage() {
                         ? (Math.abs(signal.return_pct) < 0.01 ? <span className="text-gray-600 font-normal">0.0%</span> : `${signal.return_pct >= 0 ? '+' : ''}${signal.return_pct.toFixed(1)}%`)
                         : '-'}
                     </td>
-                    <td className="px-4 py-3 text-center">{getAIBadge(signal.ticker, 'gpt')}</td>
+                    <td className="px-4 py-3 text-center">
+                      {aiData?.signals?.some(s => s.perplexity_recommendation)
+                        ? getAIBadge(signal.ticker, 'perplexity')
+                        : getAIBadge(signal.ticker, 'gpt')}
+                    </td>
                     <td className="px-4 py-3 text-center">{getAIBadge(signal.ticker, 'gemini')}</td>
                   </tr>
                 ))
@@ -620,6 +716,12 @@ export default function VCPSignalsPage() {
                 ) : chartData.length > 0 ? (
                   (() => {
                     const signal = signals.find(s => s.ticker === selectedStock.ticker);
+                    // VCP 범위 계산: 차트 데이터에서 직접 계산
+                    const recentData = chartData.slice(-30); // 최근 30일
+                    const last10Days = chartData.slice(-10); // 최근 10일
+                    const firstHalfHigh = Math.max(...recentData.map(d => d.high)); // 전반부: 30일 고점
+                    const secondHalfLow = Math.min(...last10Days.map(d => d.low)); // 후반부: 10일 저점
+
                     return (
                       <StockChart
                         data={chartData}
@@ -627,8 +729,8 @@ export default function VCPSignalsPage() {
                         name={selectedStock.name}
                         vcpRange={{
                           enabled: showVcpRange,
-                          firstHalf: signal?.entry_price || 0,
-                          secondHalf: Math.round((signal?.entry_price || 0) * (signal?.contraction_ratio || 1))
+                          firstHalf: firstHalfHigh,
+                          secondHalf: secondHalfLow
                         }}
                       />
                     );
@@ -643,7 +745,15 @@ export default function VCPSignalsPage() {
               {/* VCP Info Bar */}
               {(() => {
                 const signal = signals.find(s => s.ticker === selectedStock.ticker);
-                if (!signal) return null;
+                if (!signal || chartData.length === 0) return null;
+
+                // VCP 범위 계산: 차트 데이터에서 직접 계산
+                const recentData = chartData.slice(-30);
+                const last10Days = chartData.slice(-10);
+                const firstHalfHigh = Math.max(...recentData.map(d => d.high));
+                const secondHalfLow = Math.min(...last10Days.map(d => d.low));
+                const vcpRatio = firstHalfHigh > 0 ? (secondHalfLow / firstHalfHigh).toFixed(2) : '-';
+
                 return (
                   <div className="flex items-center justify-between px-4 py-3 bg-black/30 border-t border-white/5 text-xs">
                     <div className="flex items-center gap-2">
@@ -659,9 +769,9 @@ export default function VCPSignalsPage() {
                       </label>
                     </div>
                     <div className="flex items-center gap-4 font-mono">
-                      <span className="text-gray-400">VCP Ratio: <span className="text-cyan-400 font-bold">{signal.contraction_ratio?.toFixed(2) ?? '-'}</span></span>
-                      <span className="text-gray-400">전반부 범위: <span className="text-white">₩{signal.entry_price?.toLocaleString() ?? '-'}</span></span>
-                      <span className="text-gray-400">후반부 범위: <span className="text-white">₩{Math.round((signal.entry_price || 0) * (signal.contraction_ratio || 1)).toLocaleString()}</span></span>
+                      <span className="text-gray-400">VCP Ratio: <span className="text-cyan-400 font-bold">{vcpRatio}</span></span>
+                      <span className="text-gray-400">전반부 범위: <span className="text-white">₩{firstHalfHigh.toLocaleString()}</span></span>
+                      <span className="text-gray-400">후반부 범위: <span className="text-white">₩{secondHalfLow.toLocaleString()}</span></span>
                     </div>
                   </div>
                 );
@@ -685,24 +795,40 @@ export default function VCPSignalsPage() {
                 const stock = aiData?.signals?.find(s => s.ticker === selectedStock.ticker);
                 const signal = signals.find(s => s.ticker === selectedStock.ticker);
 
-                const rec = activeAiTab === 'gpt' ? stock?.gpt_recommendation : stock?.gemini_recommendation;
+                let rec;
+                if (activeAiTab === 'gpt') rec = stock?.gpt_recommendation;
+                else if (activeAiTab === 'perplexity') rec = stock?.perplexity_recommendation;
+                else rec = stock?.gemini_recommendation;
+
+                // logic moved to top level effect
+
                 const confidence = rec?.confidence ?? 0;
 
                 return (
                   <div className="flex-1 overflow-y-auto">
                     {/* Tab Buttons */}
                     <div className="flex border-b border-white/5">
-                      <button
-                        onClick={() => setActiveAiTab('gpt')}
-                        className={`flex-1 py-3 text-xs font-bold transition-colors ${activeAiTab === 'gpt' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-gray-500 hover:text-gray-300'}`}
-                      >
-                        <i className="fas fa-robot mr-1"></i> GPT-5.2
-                      </button>
+                      {stock?.gpt_recommendation && (
+                        <button
+                          onClick={() => setActiveAiTab('gpt')}
+                          className={`flex-1 py-3 text-xs font-bold transition-colors ${activeAiTab === 'gpt' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-gray-500 hover:text-gray-300'}`}
+                        >
+                          <i className="fas fa-robot mr-1"></i> GPT
+                        </button>
+                      )}
+                      {stock?.perplexity_recommendation && (
+                        <button
+                          onClick={() => setActiveAiTab('perplexity')}
+                          className={`flex-1 py-3 text-xs font-bold transition-colors ${activeAiTab === 'perplexity' ? 'text-emerald-400 border-b-2 border-emerald-400' : 'text-gray-500 hover:text-gray-300'}`}
+                        >
+                          <i className="fas fa-search mr-1"></i> Perplexity
+                        </button>
+                      )}
                       <button
                         onClick={() => setActiveAiTab('gemini')}
                         className={`flex-1 py-3 text-xs font-bold transition-colors ${activeAiTab === 'gemini' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-gray-500 hover:text-gray-300'}`}
                       >
-                        <i className="fas fa-gem mr-1"></i> Gemini 3.0
+                        <i className="fas fa-gem mr-1"></i> Gemini
                       </button>
                     </div>
 
@@ -794,8 +920,10 @@ export default function VCPSignalsPage() {
                         </div>
                       </div>
 
+                      {/* Persistent Suggestions (Moved to Input Area) */}
+
                       {/* Chat History */}
-                      <div className="h-[600px] overflow-y-auto space-y-4 mb-3 custom-scrollbar px-1">
+                      <div className="h-[600px] overflow-y-auto space-y-4 mb-3 custom-scrollbar px-1 pb-20">
                         {chatHistory.length === 0 ? (
                           <div className="flex flex-col items-center justify-center h-full text-gray-500 text-xs">
                             <div className="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mb-3">
@@ -804,28 +932,45 @@ export default function VCPSignalsPage() {
                             <p>"{selectedStock?.name}"에 대해 질문해보세요</p>
                           </div>
                         ) : (
-                          chatHistory.map((msg, i) => (
-                            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                              <div className={`inline-block px-3 py-2.5 rounded-2xl text-xs max-w-[90%] leading-relaxed ${msg.role === 'user'
-                                ? 'bg-blue-600 text-white rounded-br-none'
-                                : 'bg-[#2c2c2e] text-gray-200 rounded-bl-none border border-white/5'
-                                }`}>
-                                <ReactMarkdown
-                                  remarkPlugins={[remarkGfm]}
-                                  components={{
-                                    p: ({ children }) => <p className="mb-1 last:mb-0">{children}</p>,
-                                    strong: ({ children }) => <span className="font-bold text-blue-300 bg-blue-500/10 px-1 rounded mx-0.5">{children}</span>,
-                                    ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1 pl-1">{children}</ul>,
-                                    ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1 pl-1">{children}</ol>,
-                                    li: ({ children }) => <li className="text-gray-300">{children}</li>,
-                                    code: ({ children }) => <code className="font-mono bg-black/30 px-1 rounded text-orange-400">{children}</code>
-                                  }}
-                                >
-                                  {msg.content}
-                                </ReactMarkdown>
+                          <>
+                            {chatHistory.map((msg, i) => (
+                              <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                <div className={`inline-block px-3 py-2.5 rounded-2xl text-xs max-w-[90%] leading-relaxed ${msg.role === 'user'
+                                  ? 'bg-blue-600 text-white rounded-br-none'
+                                  : 'bg-[#2c2c2e] text-gray-200 rounded-bl-none border border-white/5'
+                                  }`}>
+                                  <ReactMarkdown
+                                    remarkPlugins={[remarkGfm]}
+                                    components={{
+                                      p: ({ children }) => <p className="mb-1 last:mb-0">{children}</p>,
+                                      strong: ({ children }) => <span className="font-bold text-blue-300 bg-blue-500/10 px-1 rounded mx-0.5">{children}</span>,
+                                      ul: ({ children }) => <ul className="list-disc list-inside space-y-1 my-1 pl-1">{children}</ul>,
+                                      ol: ({ children }) => <ol className="list-decimal list-inside space-y-1 my-1 pl-1">{children}</ol>,
+                                      li: ({ children }) => <li className="text-gray-300">{children}</li>,
+                                      code: ({ children }) => <code className="font-mono bg-black/30 px-1 rounded text-orange-400">{children}</code>
+                                    }}
+                                  >
+                                    {msg.content}
+                                  </ReactMarkdown>
+                                </div>
                               </div>
-                            </div>
-                          ))
+                            ))}
+
+                            {/* Suggestion Chips (Only show when checking initial greeting) */}
+                            {chatHistory.length === 1 && chatHistory[0].role === 'assistant' && (
+                              <div className="flex flex-wrap gap-2 mt-4 px-1">
+                                {VCP_SUGGESTIONS.map((suggestion, idx) => (
+                                  <button
+                                    key={idx}
+                                    onClick={() => handleVCPChatSend(suggestion)}
+                                    className="px-3 py-1.5 bg-[#2c2c2e] hover:bg-blue-600/20 hover:text-blue-300 hover:border-blue-500/30 border border-white/5 rounded-full text-[11px] text-gray-400 transition-all text-left"
+                                  >
+                                    {suggestion}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </>
                         )}
                         {chatLoading && (
                           <div className="flex justify-start">
@@ -843,6 +988,21 @@ export default function VCPSignalsPage() {
                       {/* Chat Input */}
                       <div className="flex gap-2">
                         <div className="relative flex-1">
+                          {/* Persistent Suggestions (Floating above Input) */}
+                          <div className="absolute bottom-full left-0 w-full mb-2 pointer-events-none">
+                            <div className="flex gap-2 overflow-x-auto custom-scrollbar-hide pb-1 pointer-events-auto">
+                              {VCP_SUGGESTIONS.map((suggestion, idx) => (
+                                <button
+                                  key={idx}
+                                  onClick={() => handleVCPChatSend(suggestion)}
+                                  className="flex-shrink-0 px-3 py-1.5 bg-[#1c1c1e]/90 backdrop-blur-md hover:bg-blue-600 hover:text-white border border-white/10 rounded-full text-[11px] text-gray-300 transition-all whitespace-nowrap shadow-lg"
+                                >
+                                  {suggestion}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
                           {/* Slash Command Popup */}
                           {chatInput.startsWith('/') && filteredCommands.length > 0 && (
                             <div className="absolute bottom-full left-0 w-full mb-1 bg-[#2c2c2e] border border-white/10 rounded-lg shadow-xl overflow-hidden z-50">

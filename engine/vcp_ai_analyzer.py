@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-VCP AI Analyzer - 멀티 AI 분석 (Gemini + GPT 동시 지원)
+VCP AI Analyzer - 멀티 AI 분석 (Gemini + GPT/Perplexity 지원)
 """
 import os
 import logging
 import time
 import json
 import asyncio
+import httpx
 from typing import List, Dict, Optional
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class VCPMultiAIAnalyzer:
-    """VCP 시그널 멀티 AI 분석기 (Gemini + GPT 동시 분석)"""
+    """VCP 시그널 멀티 AI 분석기 (Gemini + GPT/Perplexity 동시 분석)"""
 
     def __init__(self):
         self.providers = app_config.VCP_AI_PROVIDERS
@@ -51,6 +52,15 @@ class VCPMultiAIAnalyzer:
                     logger.error(f"GPT 초기화 실패: {e}")
             else:
                 logger.warning("OPENAI_API_KEY가 설정되지 않아 GPT 사용 불가")
+
+        # Perplexity - httpx 직접 사용하므로 클라이언트 초기화 불필요
+        self.perplexity_client = None 
+        self.perplexity_disabled = False # Circuit Breaker Flag
+
+        if 'perplexity' in self.providers or app_config.VCP_SECOND_PROVIDER == 'perplexity':
+            if not app_config.PERPLEXITY_API_KEY:
+                logger.warning("PERPLEXITY_API_KEY가 설정되지 않아 Perplexity 사용 불가")
+                self.perplexity_disabled = True
     
     def _build_vcp_prompt(self, stock_name: str, stock_data: Dict) -> str:
         """VCP 분석용 프롬프트 생성"""
@@ -182,43 +192,150 @@ class VCPMultiAIAnalyzer:
         return None
     
     async def analyze_stock(self, stock_name: str, stock_data: Dict) -> Dict:
-        """단일 종목 멀티 AI 분석 (Gemini + GPT 동시 실행)"""
+        """단일 종목 멀티 AI 분석 (Gemini + GPT/Perplexity 동시 실행 - 병렬 처리)"""
         results = {
             'stock_name': stock_name,
             'gemini_recommendation': None,
-            'gpt_recommendation': None
+            'gpt_recommendation': None,
+            'perplexity_recommendation': None
         }
         
-        # 두 AI 동시 실행
+        # 두 AI 동시 실행을 위한 코루틴 리스트
         tasks = []
+        providers_map = [] # 인덱스 매핑용
         
+        # 1. Gemini (Primary)
         if 'gemini' in self.providers:
-            tasks.append(('gemini', self._analyze_with_gemini(stock_name, stock_data)))
+            tasks.append(self._analyze_with_gemini(stock_name, stock_data))
+            providers_map.append('gemini')
         
-        if 'gpt' in self.providers or 'openai' in self.providers:
-            tasks.append(('gpt', self._analyze_with_gpt(stock_name, stock_data)))
+        # 2. Second Provider (GPT or Perplexity)
+        second_provider = app_config.VCP_SECOND_PROVIDER  # gpt or perplexity
         
-        for provider, task in tasks:
-            try:
-                result = await task
-                if result:
+        if second_provider == 'perplexity' and ('perplexity' in self.providers or 'gpt' in self.providers): # Fallback logic in init suggests checking list
+             if not self.perplexity_disabled:
+                 tasks.append(self._analyze_with_perplexity(stock_name, stock_data))
+                 providers_map.append('perplexity')
+        elif second_provider == 'gpt' and ('gpt' in self.providers or 'openai' in self.providers):
+             tasks.append(self._analyze_with_gpt(stock_name, stock_data))
+             providers_map.append('gpt')
+        
+        if not tasks:
+            logger.warning(f"{stock_name}: 실행 가능한 AI Provider가 없습니다.")
+            return results
+
+        # 병렬 실행 (asyncio.gather)
+        try:
+            # return_exceptions=True로 하여 하나가 실패해도 나머지는 건짐
+            responses = await asyncio.gather(*tasks, return_exceptions=True)
+            
+            for i, result in enumerate(responses):
+                provider = providers_map[i]
+                if isinstance(result, Exception):
+                    logger.error(f"[{provider}] {stock_name} 분석 중 예외 발생: {result}")
+                elif result:
                     results[f'{provider}_recommendation'] = result
-            except Exception as e:
-                logger.error(f"[{provider}] 분석 오류: {e}")
+                    # logger.info(f"[{provider}] {stock_name} 분석 결과 수신 완료") # 너무 시끄러울 수 있으므로 생략하거나 DEBUG
+                else:
+                    logger.warning(f"[{provider}] {stock_name} 분석 결과 없음 (None)")
+
+        except Exception as e:
+            logger.error(f"{stock_name} AI 병렬 분석 전체 실패: {e}")
         
         return results
     
-    async def analyze_batch(self, stocks: List[Dict]) -> Dict[str, Dict]:
-        """여러 종목 일괄 분석"""
-        results = {}
+    async def _analyze_with_perplexity(self, stock_name: str, stock_data: Dict) -> Optional[Dict]:
+        """Perplexity로 분석 (httpx 사용)"""
+        if not app_config.PERPLEXITY_API_KEY or self.perplexity_disabled:
+            return None
         
-        for stock in stocks:
-            ticker = stock.get('ticker', '')
-            name = stock.get('name', ticker)
+        try:
+            prompt = self._build_vcp_prompt(stock_name, stock_data)
+            model = app_config.VCP_PERPLEXITY_MODEL
+            url = "https://api.perplexity.ai/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {app_config.PERPLEXITY_API_KEY}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
+            }
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "당신은 주식 투자 전문가입니다. JSON 형식으로만 응답하세요. 정확하고 통찰력 있는 분석을 제공하세요."},
+                    {"role": "user", "content": prompt}
+                ],
+                "temperature": 0.2
+            }
             
-            result = await self.analyze_stock(name, stock)
-            results[ticker] = result
+            
+            start = time.time()
+            
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(url, headers=headers, json=payload)
+                
+            if response.status_code != 200:
+                logger.error(f"[Perplexity] API Error: {response.status_code} - {response.text[:200]}")
+                # 401/403 인증 에러 발생 시 서킷 브레이커 발동 (이후 요청 생략)
+                if response.status_code in [401, 403]:
+                    logger.warning("[Perplexity] 인증 오류 발생. 이번 세션에서 Perplexity 분석을 비활성화합니다.")
+                    self.perplexity_disabled = True
+                return None
+
+            response_json = response.json()
+            response_text = response_json['choices'][0]['message']['content']
+            
+            elapsed = time.time() - start
+            logger.debug(f"[Perplexity] {stock_name} 분석 완료 ({elapsed:.2f}s)")
+            
+            # JSON 파싱
+            result = self._parse_json_response(response_text)
+            return result
+            
+        except Exception as e:
+            logger.error(f"[Perplexity] {stock_name} 분석 실패: {e}")
+            return None
+    
+    async def analyze_batch(self, stocks: List[Dict]) -> Dict[str, Dict]:
+        """여러 종목 일괄 분석 (완전 병렬 처리 + 진행률 로그)"""
+        results = {}
+        total = len(stocks)
+        logger.info(f"VCP AI 일괄 분석 시작: 총 {total}개 종목 (Concurrency: 5)")
         
+        # 동시 실행 제한 (Rate Limit 고려)
+        sem = asyncio.Semaphore(5) 
+        
+        async def _bounded_analyze(stock, idx):
+            async with sem:
+                ticker = stock.get('ticker', '')
+                name = stock.get('name', ticker)
+                # logger.info(f"[{idx+1}/{total}] {name} AI 분석 시작...") # 너무 많으면 생략
+                try:
+                    res = await self.analyze_stock(name, stock)
+                    logger.info(f"✅ [{idx+1}/{total}] {name} AI 분석 완료") # 진행 상황 가시화
+                    return ticker, res
+                except Exception as e:
+                    logger.error(f"❌ [{idx+1}/{total}] {name} 분석 실패: {e}")
+                    return ticker, None
+
+        # Task 생성
+        tasks = [_bounded_analyze(stocks[i], i) for i in range(total)]
+        
+        # 전체 동시 실행
+        batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+        
+        success_count = 0
+        for item in batch_results:
+            if isinstance(item, Exception):
+                logger.error(f"배치 작업 중 예외 발생: {item}")
+                continue
+            if item:
+                ticker, res = item
+                if res:
+                    results[ticker] = res
+                    success_count += 1
+        
+        logger.info(f"VCP AI 일괄 분석 종료: 성공 {success_count}/{total}건")
         return results
     
     def get_available_providers(self) -> List[str]:
@@ -228,6 +345,8 @@ class VCPMultiAIAnalyzer:
             available.append('gemini')
         if self.gpt_client:
             available.append('gpt')
+        if app_config.PERPLEXITY_API_KEY:
+            available.append('perplexity')
         return available
 
 

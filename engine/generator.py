@@ -15,10 +15,11 @@ import time
 import sys
 import os
 import json
+import logging
 
 # 모듈 경로 추가
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from engine.config import config, app_config
 import engine.shared as shared_state
@@ -31,6 +32,8 @@ from engine.position_sizer import PositionSizer
 
 from engine.llm_analyzer import LLMAnalyzer
 from engine.market_gate import MarketGate
+
+logger = logging.getLogger(__name__)
 
 
 class SignalGenerator:
@@ -104,7 +107,7 @@ class SignalGenerator:
             for i, stock in enumerate(candidates):
                 if shared_state.STOP_REQUESTED:
                     print(f"\n[STOP] 사용자 중단 요청 감지")
-                    raise Exception("사용자 요청 중단")
+                    raise Exception("사용자 중단 요청")
                 base_data = await self._analyze_base(stock)
                 
                 # 1차 필터 조건 강화 (2026-01-31):
@@ -363,6 +366,7 @@ async def run_screener(
     capital: float = 50_000_000,
     markets: List[str] = None,
     target_date: str = None,  # YYYY-MM-DD 형식 (테스트용)
+    top_n: int = 300,
 ) -> ScreenerResult:
     """
     스크리너 실행 (간편 함수)
@@ -371,6 +375,7 @@ async def run_screener(
         capital: 투자 자본금
         markets: 대상 시장 리스트 ['KOSPI', 'KOSDAQ']
         target_date: 특정 날짜 기준 분석 (YYYY-MM-DD 형식, 테스트용)
+        top_n: 분석할 상위 종목 수
     """
     start_time = time.time()
     
@@ -385,7 +390,7 @@ async def run_screener(
             parsed_date = None
 
     async with SignalGenerator(capital=capital) as generator:
-        signals = await generator.generate(target_date=parsed_date, markets=markets)
+        signals = await generator.generate(target_date=parsed_date, markets=markets, top_n=top_n)
         summary = generator.get_summary(signals)
         
         # 2. Market Gate 실행
