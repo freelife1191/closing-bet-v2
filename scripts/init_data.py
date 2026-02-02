@@ -187,13 +187,13 @@ def fetch_market_indices():
             current = gold_hist['Close'].iloc[-1]
             prev = gold_hist['Close'].iloc[-2] if len(gold_hist) > 1 else current
             change_pct = ((current - prev) / prev) * 100 if prev > 0 else 0
-            indices['gold'] = {
+            indices['kr_gold'] = {
                 'value': round(current, 0), # 원화는 정수
                 'change_pct': round(change_pct, 2),
                 'prev_close': round(prev, 0)
             }
         else:
-            indices['gold'] = {'value': 0, 'change_pct': 0, 'prev_close': 0}
+            indices['kr_gold'] = {'value': 0, 'change_pct': 0, 'prev_close': 0}
 
         # KRX Silver (144600.KS - KODEX 은선물(H))
         silver = yf.Ticker('144600.KS')
@@ -202,13 +202,13 @@ def fetch_market_indices():
             current = silver_hist['Close'].iloc[-1]
             prev = silver_hist['Close'].iloc[-2] if len(silver_hist) > 1 else current
             change_pct = ((current - prev) / prev) * 100 if prev > 0 else 0
-            indices['silver'] = {
+            indices['kr_silver'] = {
                 'value': round(current, 0),
                 'change_pct': round(change_pct, 2),
                 'prev_close': round(prev, 0)
             }
         else:
-             indices['silver'] = {'value': 0, 'change_pct': 0, 'prev_close': 0}
+             indices['kr_silver'] = {'value': 0, 'change_pct': 0, 'prev_close': 0}
              
         # US Gold Futures (GC=F)
         us_gold = yf.Ticker('GC=F')
@@ -1843,8 +1843,8 @@ def create_market_gate(target_date=None):
                 'kosdaq': {'value': kosdaq['value'], 'change_pct': kosdaq['change_pct']}
             },
             'commodities': {
-                'gold': indices.get('gold', {'value': 0, 'change_pct': 0}),
-                'silver': indices.get('silver', {'value': 0, 'change_pct': 0}),
+                'gold': indices.get('kr_gold', {'value': 0, 'change_pct': 0}),
+                'silver': indices.get('kr_silver', {'value': 0, 'change_pct': 0}),
                 'us_gold': indices.get('us_gold', {'value': 0, 'change_pct': 0}),
                 'us_silver': indices.get('us_silver', {'value': 0, 'change_pct': 0})
             },

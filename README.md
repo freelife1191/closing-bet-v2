@@ -68,7 +68,7 @@ MARKET_GATE_UPDATE_INTERVAL_MINUTES=30
 - **원자재 및 자산**: 금(Gold), 은(Silver), 비트코인(BTC), 이더리움(ETH) 시세
 - **Market Gate 점수**: 위 실시간 지표와 현재 환율을 결합하여 **접속 즉시** 동적 계산
 
-![메인 화면](/assets/1.%20스마트머니%20추적.png)
+![메인 화면](/assets/1.%20스마트머니%20추적%20메인.png)
 *스마트머니 추적을 통한 시장 주도주 포착 화면*
 
 ### 2. 자동 스케줄 업데이트 (Scheduled Tasks)

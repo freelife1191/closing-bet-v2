@@ -196,15 +196,12 @@ class MarketGate:
                     if isinstance(data.columns, pd.MultiIndex):
                         if symbol in data['Close'].columns:
                             series = data['Close'][symbol].dropna()
+                        else:
+                            return 0.0, 0.0
                     elif symbol in data.columns: # Flattened columns case
-                         series = data[symbol].dropna() # Assuming column name is just symbol?
-                         # yf.download usually returns "Close" as column if single ticker?
-                         if series.empty and 'Close' in data.columns:
-                             series = data['Close'].dropna()
+                         series = data[symbol].dropna()
                     else:
-                        # Fallback for single ticker result where columns might be ['Open', 'High', ..., 'Close']
-                        if 'Close' in data.columns:
-                            series = data['Close'].dropna()
+                        return 0.0, 0.0
 
                     if series is None or series.empty:
                         return 0.0, 0.0
@@ -328,8 +325,21 @@ class MarketGate:
                                     
                             result['commodities'][key] = {'value': val, 'change_pct': chg}
                         else:
-                            # 데이터 없으면 0 처리
-                            result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
+                            # pykrx 데이터 없으면 yfinance ETF 조회 시도 (ACE KRX금현물: 411060.KS, KODEX 은선물(H): 144600.KS)
+                            yf_ticker = f"{ticker}.KS"
+                            try:
+                                # 이미 다운로드된 data에 없을 수 있으므로 개별 Ticker로 간단히 조회
+                                yf_stock = yf.Ticker(yf_ticker)
+                                yf_hist = yf_stock.history(period='2d')
+                                if not yf_hist.empty:
+                                    latest_val = float(yf_hist['Close'].iloc[-1])
+                                    prev_val = float(yf_hist['Close'].iloc[-2]) if len(yf_hist) >= 2 else latest_val
+                                    yf_chg = ((latest_val - prev_val) / prev_val) * 100 if prev_val > 0 else 0.0
+                                    result['commodities'][key] = {'value': latest_val, 'change_pct': yf_chg}
+                                else:
+                                    result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
+                            except:
+                                result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
                     except Exception as e:
                         logger.warning(f"KRX commodity fetch failed ({key}): {e}")
                         result['commodities'][key] = {'value': 0.0, 'change_pct': 0.0}
